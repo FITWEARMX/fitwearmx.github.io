@@ -62,6 +62,15 @@
     // al terminar, vuelve a leer la tienda
     const t=setInterval(async()=>{ if(!btn.disabled){ clearInterval(t); setTimeout(async()=>{ await leerVivo(); revisar(); },90000); } },5000);
   }
+  // 23-nov: Chrome duerme esta pestaña cuando no está a la vista y entonces no publica.
+  // 1) en cuanto vuelves a ver la pestaña, revisa y publica de inmediato (no espera el minuto)
+  document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') setTimeout(revisar,1500); });
+  // 2) si la tienda lleva más de 2 h atrasada, la pestaña lo grita en su título para que la veas
+  const TIT=document.title;
+  setInterval(()=>{ const atr=lee().on&&vivo&&Date.now()-vivo.actualizado>2*3600e3&&ultimoCambio()>vivo.actualizado;
+    document.title=atr?'⚠️ TIENDA SIN PUBLICAR · ábreme':TIT; },60000);
+  // 3) pide a Chrome que la deje despierta (ayuda en algunos casos; no es garantía)
+  try{ if(lee().on&&navigator.locks) navigator.locks.request('fwmx-catalogo-despierto',()=>new Promise(()=>{})); }catch(e){}
   setInterval(revisar,CADA); setTimeout(revisar,15000);
   window.FWAutoPub={revisar};
 })();
