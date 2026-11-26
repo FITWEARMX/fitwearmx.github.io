@@ -441,6 +441,7 @@ label>input,label>textarea,label>select{margin-top:6px}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="catalogo-inventario.js"></script>
+<script src="catalogo-codigos.js"></script>
 <script src="catalogo-drops.js"></script>
 <script>
 (function(){
@@ -706,6 +707,7 @@ async function guardar(force){
   dirty=false;
   try{
     sellarPrecios(cur);
+    if(window.FWCodigos) FWCodigos.asignar([cur],productos); // código fijo FW-#### (catalogo-codigos.js)
     const data=JSON.parse(JSON.stringify(cur));
     await put('productos',data); saved=true; askPersist();
     const i=productos.findIndex(p=>p.id===data.id); if(i<0) productos.push(data); else productos[i]=data;
@@ -1385,12 +1387,28 @@ $('#acmAplicar').addEventListener('click',async()=>{
   }catch(e){ $('#acmAplicar').disabled=false; $('#acmAplicar').textContent='Aplicar cambios'; toast('No se pudo guardar. Intenta otra vez.'); }
 });
 
+// Código fijo de cada prenda (catalogo-codigos.js): se lee lo más nuevo de la base (el robot pudo meter prendas) y se guarda solo lo que cambió
+async function ponerCodigos(){
+  if(!window.FWCodigos) return 0;
+  const todos=await getAll('productos'); const cambiados=FWCodigos.asignar(todos);
+  // solo se le pone el código a lo que hay en la base en ese momento (así no se pisa lo que el robot acaba de guardar)
+  if(cambiados.length){ const t=db.transaction('productos','readwrite'), st=t.objectStore('productos');
+    cambiados.forEach(p=>{ const r=st.get(p.id); r.onsuccess=()=>{ const v=r.result; if(!v) return; let ok=false;
+      if(v.codigo!==p.codigo){ v.codigo=p.codigo; ok=true; }
+      (v.colores||[]).forEach(c=>{ const x=(p.colores||[]).find(y=>y.k===c.k); if(x&&x.codigo&&c.codigo!==x.codigo){ c.codigo=x.codigo; ok=true; } });
+      if(ok) st.put(v); }; });
+    await done(t); }
+  const m=new Map(todos.map(p=>[p.id,p]));
+  const pasar=p=>{ const t=m.get(p.id); if(!t) return; p.codigo=t.codigo; (p.colores||[]).forEach(c=>{ const x=(t.colores||[]).find(y=>y.k===c.k); if(x&&x.codigo) c.codigo=x.codigo; }); };
+  productos.forEach(pasar); if(cur) pasar(cur);
+  return cambiados.length;
+}
 async function armarTienda(){
   const pubs=productos.filter(p=>p.enTienda!==false&&B(p)!=='agotado'&&(p.nombre||'').trim());
   const fotos=await getAll('fotos');
   const lista=[], usadas=[];
   for(const p of pubs){
-    let colores=(p.colores||[]).map(c=>({k:c.k,nombre:c.nombre||'',precio:precioColor(p,c),precioBase:precioColorBase(p,c),precioAntes:precioAntesColor(p,c),tallas:Object.assign({},c.tallas||{}),agotadas:(c.agotadas||[]).slice(),agotado:!!c.agotado,fotos:[]}));
+    let colores=(p.colores||[]).map(c=>({k:c.k,codigo:c.codigo||'',nombre:c.nombre||'',precio:precioColor(p,c),precioBase:precioColorBase(p,c),precioAntes:precioAntesColor(p,c),tallas:Object.assign({},c.tallas||{}),agotadas:(c.agotadas||[]).slice(),agotado:!!c.agotado,fotos:[]}));
     // Color principal (el que se ve en la tienda): el de tu foto de portada; si no hay, el negro; si no, el primero
     const fPort=p.portada&&fotos.find(f=>f.id===p.portada);
     // (si ese color está agotado en la marca, se usa otro que sí haya)
@@ -1408,7 +1426,7 @@ async function armarTienda(){
     }
     // el precio del producto es el de su color principal; los colores más baratos salen en "Ofertas" de la tienda
     const base=principal&&principal.precioBase||precioDe(p), venta=principal&&principal.precio||precioVenta(p);
-    lista.push({id:p.id,nombre:(p.nombre||'').trim(),marca:marcaOficial(p),coleccion:coleccionOficial(p).trim(),categoria:p.categoria||'',linea:p.linea||'',descripcion:(p.descripcion||'').trim(),
+    lista.push({id:p.id,codigo:p.codigo||'',nombre:(p.nombre||'').trim(),marca:marcaOficial(p),coleccion:coleccionOficial(p).trim(),categoria:p.categoria||'',linea:p.linea||'',descripcion:(p.descripcion||'').trim(),
       estado:B(p),estadoTxt:ESTADO_TXT[p.estado]?'':estTxt(p.estado),dropFecha:B(p)==='early'?(p.dropFecha||''):'',llegaFecha:B(p)==='camino'?(p.llegaFecha||''):'',
       precio:venta,precioBase:base,oferta:venta<base,destacado:!!p.destacado,creado:p.createdAt||0,colores});
   }
@@ -1483,6 +1501,7 @@ $('#btnPublicar').addEventListener('click',async()=>{
     const commit=await gh('/git/commits/'+ref.object.sha);
     const tree=await gh('/git/trees/'+commit.tree.sha+'?recursive=1');
     const remoto=new Map((tree.tree||[]).filter(e=>e.type==='blob').map(e=>[e.path,e]));
+    await ponerCodigos(); // toda prenda sale con su código fijo FW-####
     const {datos,fotos}=await armarTienda();
     const SUB_KEY=CFG.db+'_fotosSubidas'; let subidasAntes={}; try{ subidasAntes=JSON.parse(localStorage.getItem(SUB_KEY)||'{}'); }catch(e){}
     const guardarSubidas=()=>{ try{ localStorage.setItem(SUB_KEY,JSON.stringify(subidasAntes)); }catch(e){} };
@@ -1629,6 +1648,7 @@ function toast(s){ const el=$('#toast'); el.textContent=s; el.classList.add('on'
   catch(e){ const f=$('#fatal'); f.hidden=false; f.textContent='Este navegador no deja guardar datos aquí (puede ser modo privado). Ábrelo en Safari o Chrome normal.'; $('#subInfo').textContent=''; return; }
   if(typeof seedDemo==='function') await seedDemo(false);
   productos=await getAll('productos').catch(()=>[]);
+  await ponerCodigos().catch(()=>{});
   await refreshList();
 })();
 })();
