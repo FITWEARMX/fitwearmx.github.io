@@ -9,7 +9,10 @@
   const btn=document.querySelector('#btnPublicar'); if(!btn) return;
   const KEY=H.cfg.db+'_vigilante', CADA=6*60*60*1000;
   const VIGILA=[
-    {marca:'YoungLA',sitio:'https://www.youngla.com',cols:['preview-restock','preview-restock-for-her','looney-tunes-x-youngla']}
+    {marca:'YoungLA',sitio:'https://www.youngla.com',cols:['preview-restock','preview-restock-for-her','looney-tunes-x-youngla']},
+    // 27-nov: Darc Sport (drops + más vendidos) y Breathe Divinity (toda la tienda; sus colecciones cambian cada mes)
+    {marca:'Darc Sport',sitio:'https://shop.darcsport.com',cols:['man-vs-machine','attack-on-titan','holiday-shop-2026','best-sellers']},
+    {marca:'Breathe Divinity',sitio:'https://breathedivinity.com',cols:['all']}
   ];
   const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const dormir=ms=>new Promise(r=>setTimeout(r,ms));
@@ -67,11 +70,11 @@
   document.body.insertBefore(bar,document.body.firstChild);
   // caja en Ajustes, arriba de Publicar tienda
   const caja=document.createElement('div'); caja.className='ea-col'; caja.style.marginBottom='10px';
-  caja.innerHTML='<b>👀 Vigilante de YoungLA</b><p class="note" id="vgEstado" style="margin:6px 0 8px"></p>';
+  caja.innerHTML='<b>👀 Vigilante de marcas</b> <small style="color:#76767b">('+VIGILA.map(v=>v.marca).join(', ')+')</small><p class="note" id="vgEstado" style="margin:6px 0 8px"></p>';
   const b3=document.createElement('button'); b3.type='button'; b3.className=btn.className; b3.textContent='👀 Revisar qué falta ahorita';
   b3.style.cssText='background:#fff;color:#0b0b0c;border:1px solid #ddd';
   caja.appendChild(b3); btn.parentNode.insertBefore(caja,btn);
-  b3.addEventListener('click',async()=>{ b3.disabled=true; document.querySelector('#vgEstado').textContent='Revisando youngla.com…'; try{ await revisar(); }finally{ b3.disabled=false; } });
+  b3.addEventListener('click',async()=>{ b3.disabled=true; document.querySelector('#vgEstado').textContent='Revisando las páginas de las marcas… (tarda unos minutos)'; try{ await revisar(); }finally{ b3.disabled=false; } });
 
   // ventana con la lista
   const ov=document.createElement('div');
@@ -87,14 +90,18 @@
   function pintar(r){
     const est=document.querySelector('#vgEstado'); if(!r||!r.cuando){ if(est) est.textContent='Todavía no revisa.'; return; }
     const nF=r.faltan.length, nO=r.ocultas.length, nE=r.errores.length;
-    const txt=nE?'⚠️ No pude revisar todo: '+r.errores.join(' · ')
-      :(nF||nO)?'⚠️ YoungLA: faltan '+nF+' prendas en tu Catálogo'+(nO?' y '+nO+' están ocultas':'')+'.'
-      :'✅ YoungLA completo: las '+r.revisadas+' prendas que vigilo están en tu tienda.';
+    // resumen por marca: "Darc Sport: faltan 3 · Breathe Divinity: 2 ocultas"
+    const porMarca=[...new Set([...r.faltan,...r.ocultas].map(x=>x.marca||'YoungLA'))].map(m=>{
+      const f=r.faltan.filter(x=>(x.marca||'YoungLA')===m).length, o=r.ocultas.filter(x=>(x.marca||'YoungLA')===m).length;
+      return m+': '+[f?'faltan '+f:'',o?o+' ocultas':''].filter(Boolean).join(' y '); }).join(' · ');
+    const txt=nE?'⚠️ No pude revisar todo: '+r.errores.join(' · ')+(porMarca?' · '+porMarca:'')
+      :(nF||nO)?'⚠️ '+porMarca+'.'
+      :'✅ Completo: las '+r.revisadas+' prendas que vigilo están en tu tienda.';
     if(est) est.textContent=txt+' (revisado '+hora(r.cuando)+')';
     bar.textContent=txt+' Pícale para ver la lista.';
     bar.style.background=nE?'#fff3cd':'#fde2e1'; bar.style.color=nE?'#6b4e00':'#8a1c12';
     bar.style.display=(nF||nO||nE)?'block':'none';
-    const lis=(t,a)=>a.length?'<p style="margin:10px 0 6px"><b>'+t+' ('+a.length+')</b></p>'+a.slice(0,200).map(x=>'<div style="margin:3px 0">• <a href="'+esc(x.link)+'" target="_blank" rel="noopener">'+esc(x.nombre)+'</a> <small style="color:#76767b">'+esc(x.col)+'</small></div>').join(''):'';
+    const lis=(t,a)=>a.length?'<p style="margin:10px 0 6px"><b>'+t+' ('+a.length+')</b></p>'+a.slice(0,200).map(x=>'<div style="margin:3px 0">• <a href="'+esc(x.link)+'" target="_blank" rel="noopener">'+esc(x.nombre)+'</a> <small style="color:#76767b">'+esc((x.marca||'')+' · '+x.col)+'</small></div>').join(''):'';
     document.querySelector('#vgLista').innerHTML='<p style="margin:0;color:#76767b">'+esc(txt)+'</p>'+
       (nE?'<p style="color:#8a6d00">'+r.errores.map(esc).join('<br>')+'</p>':'')+lis('Faltan',r.faltan)+lis('Ocultas (no salen en la tienda)',r.ocultas)+
       ((nF||nO)?'<p style="margin-top:12px;color:#76767b;font-size:13px">Las carga el robot de la extensión (chat 7). Si siguen faltando en la siguiente revisión, avísale a Claude.</p>':'');
