@@ -1204,13 +1204,15 @@ async function gh(path,opt,intento){
   return r.status===204?null:r.json();
 }
 function b64(bytes){ let s=''; for(let i=0;i<bytes.length;i+=0x8000) s+=String.fromCharCode.apply(null,bytes.subarray(i,i+0x8000)); return btoa(s); }
-async function jpegTienda(blob,max,q){
+// 27-nov: ¿este navegador sabe hacer WebP? (Chrome sí; algunos iPhone no: ahí sigue en JPEG)
+const WEBP_OK=(()=>{ try{ const c=document.createElement('canvas'); c.width=c.height=1; return c.toDataURL('image/webp').startsWith('data:image/webp'); }catch(e){ return false; } })();
+async function jpegTienda(blob,max,q,tipo){
   const u=URL.createObjectURL(blob);
   try{
     const im=await loadImg(u), w=im.naturalWidth, h=im.naturalHeight, s=Math.min(1,(max||1600)/Math.max(w,h)); // 18-nov: 1600 px (antes 1200) para que se vean nítidas
     const c=document.createElement('canvas'); c.width=Math.round(w*s); c.height=Math.round(h*s);
     const ctx=c.getContext('2d'); ctx.imageSmoothingQuality='high'; ctx.drawImage(im,0,0,c.width,c.height);
-    const b=await new Promise(r=>c.toBlob(r,'image/jpeg',q||.86)); return new Uint8Array(await b.arrayBuffer());
+    const b=await new Promise(r=>c.toBlob(r,tipo||'image/jpeg',q||.86)); return new Uint8Array(await b.arrayBuffer());
   } finally { URL.revokeObjectURL(u); }
 }
 /* Arma lo que ve el público. Solo campos públicos: nada de costos, márgenes, notas ni clientes. */
@@ -1403,10 +1405,11 @@ async function ponerCodigos(){
   productos.forEach(pasar); if(cur) pasar(cur);
   return cambiados.length;
 }
-async function armarTienda(){
+async function armarTienda(remoto){
   const pubs=productos.filter(p=>p.enTienda!==false&&B(p)!=='agotado'&&(p.nombre||'').trim());
   const fotos=await getAll('fotos');
   const lista=[], usadas=[];
+  let cupoLigeras=1200; // 27-nov: fotos nuevas/ligeras por publicación en total (~27 min)
   for(const p of pubs){
     let colores=(p.colores||[]).map(c=>({k:c.k,codigo:c.codigo||'',nombre:c.nombre||'',precio:precioColor(p,c),precioBase:precioColorBase(p,c),precioAntes:precioAntesColor(p,c),tallas:Object.assign({},c.tallas||{}),agotadas:(c.agotadas||[]).slice(),agotado:!!c.agotado,fotos:[]}));
     // Color principal (el que se ve en la tienda): el de tu foto de portada; si no hay, el negro; si no, el primero
@@ -1415,14 +1418,27 @@ async function armarTienda(){
     const vivos=colores.filter(c=>!c.agotado);
     const principal=(fPort&&vivos.find(c=>c.k===fPort.colorK))||vivos.find(c=>/black|negro/i.test(c.nombre))||vivos[0]||colores[0];
     if(principal) colores=[principal].concat(colores.filter(c=>c!==principal));
+    // 27-nov (pedido del dueño): los colores agotados ya no van a la tienda (ni sus fotos). En el Catálogo se quedan;
+    // si regresan, el robot los prende y salen solos. Marketplace sigue sabiéndolo por productos.json.
+    const fuera=new Set(colores.filter(c=>c.agotado).map(c=>c.k));
+    colores=colores.filter(c=>!c.agotado); if(!colores.length) continue;
     const fs=fotos.filter(f=>f.productoId===p.id).sort((a,b)=>(a.fecha||0)-(b.fecha||0));
     if(p.portada){ const i=fs.findIndex(f=>f.id===p.portada); if(i>0) fs.unshift(fs.splice(i,1)[0]); }
     for(const f of fs){
-      const c=colores.find(x=>x.k===f.colorK)||colores[0]; if(!c) continue;
       // 18-nov: a la tienda van hasta 3 fotos por color (el Catálogo guarda todas). La 1ª nítida (1600 px);
       // las demás a 1200 px y calidad 0.8 para que la tienda no pase de 1 GB en GitHub Pages ni tarde en publicar.
+      if(fuera.has(f.colorK)) continue;
+      const c=colores.find(x=>x.k===f.colorK)||colores[0]; if(!c) continue;
       if(c.fotos.length>=3) continue;
-      const path='fotos/'+f.id+'.jpg'; const extra=c.fotos.length>0; c.fotos.push(path); usadas.push(extra?{path,blob:f.blob,max:1200,q:.8}:{path,blob:f.blob});
+      // 27-nov: fotos más ligeras (la tienda pesaba 735 MB de 1 GB). La 1ª de cada color sigue en JPEG (Facebook y
+      // Marketplace la usan) pero a 1200 px; las demás en WebP (pesan casi la mitad y se ven igual).
+      // Se cambian poco a poco: máximo 1200 fotos nuevas por publicación; las demás siguen con la de antes mientras.
+      const extra=c.fotos.length>0, webp=extra&&WEBP_OK;
+      const nueva='fotos/'+f.id+(webp?'-l.webp':'-l.jpg'), vieja='fotos/'+f.id+'.jpg';
+      let path=nueva;
+      if(remoto&&!remoto.has(nueva)){ if(remoto.has(vieja)&&cupoLigeras<=0) path=vieja; else cupoLigeras--; }
+      c.fotos.push(path);
+      usadas.push(path===vieja?{path,blob:f.blob,max:1200,q:.8}:webp?{path,blob:f.blob,max:1200,q:.8,tipo:'image/webp'}:{path,blob:f.blob,max:1200,q:.82});
     }
     // el precio del producto es el de su color principal; los colores más baratos salen en "Ofertas" de la tienda
     const base=principal&&principal.precioBase||precioDe(p), venta=principal&&principal.precio||precioVenta(p);
@@ -1502,7 +1518,7 @@ $('#btnPublicar').addEventListener('click',async()=>{
     const tree=await gh('/git/trees/'+commit.tree.sha+'?recursive=1');
     const remoto=new Map((tree.tree||[]).filter(e=>e.type==='blob').map(e=>[e.path,e]));
     await ponerCodigos(); // toda prenda sale con su código fijo FW-####
-    const {datos,fotos}=await armarTienda();
+    const {datos,fotos}=await armarTienda(remoto);
     const SUB_KEY=CFG.db+'_fotosSubidas'; let subidasAntes={}; try{ subidasAntes=JSON.parse(localStorage.getItem(SUB_KEY)||'{}'); }catch(e){}
     const guardarSubidas=()=>{ try{ localStorage.setItem(SUB_KEY,JSON.stringify(subidasAntes)); }catch(e){} };
     const subidas=[]; let n=0; const malas=[];
@@ -1513,7 +1529,7 @@ $('#btnPublicar').addEventListener('click',async()=>{
       let sha=(ya&&ya.sha)||subidasAntes[f.path];
       if(!sha){ let bytes=null;
         // foto dañada o vacía (17-nov: una vacía tumbaba TODO con "sin conexión"): se brinca y se avisa al final
-        try{ bytes=f.raw?new Uint8Array(await f.blob.arrayBuffer()):await jpegTienda(f.blob,f.max,f.q); }catch(err){}
+        try{ bytes=f.raw?new Uint8Array(await f.blob.arrayBuffer()):await jpegTienda(f.blob,f.max,f.q,f.tipo); }catch(err){}
         if(!bytes||!bytes.length){ malas.push(f.path); continue; }
         sha=(await gh('/git/blobs',{method:'POST',body:{content:b64(bytes),encoding:'base64'}})).sha;
         subidasAntes[f.path]=sha; guardarSubidas(); await dormir(1000); } // ~45 fotos por minuto (18-nov: antes 30); si GitHub pide pausa, gh() espera solo

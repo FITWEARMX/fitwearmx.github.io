@@ -12,7 +12,8 @@
     {marca:'YoungLA',sitio:'https://www.youngla.com',cols:['preview-restock','preview-restock-for-her','looney-tunes-x-youngla']},
     // 27-nov: Darc Sport (drops + más vendidos) y Breathe Divinity (toda la tienda; sus colecciones cambian cada mes)
     {marca:'Darc Sport',sitio:'https://shop.darcsport.com',cols:['man-vs-machine','attack-on-titan','holiday-shop-2026','best-sellers']},
-    {marca:'Breathe Divinity',sitio:'https://breathedivinity.com',cols:['all']}
+    {marca:'Breathe Divinity',sitio:'https://breathedivinity.com',cols:['all']},
+    {marca:'Civil Regime',sitio:'https://shop.civilclothing.com',cols:['all']} // cada color es su propia prenda en su página
   ];
   const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const dormir=ms=>new Promise(r=>setTimeout(r,ms));
