@@ -214,6 +214,7 @@ input[type=range]{width:100%;accent-color:var(--ink);margin-top:6px}
       <h2>Pagos</h2>
       <label>Envío<div class="money"><span>$</span><input data-f="envio" inputmode="decimal" placeholder="0"></div></label>
       <div class="sub-h">Anticipos recibidos</div>
+      <div id="depBox" hidden></div>
       <div id="ants"></div>
       <button type="button" class="btn add" id="addAnt">Agregar anticipo</button>
       <dl class="sum" id="sum"></dl>
@@ -284,6 +285,9 @@ input[type=range]{width:100%;accent-color:var(--ink);margin-top:6px}
 <div class="ped" id="ped" hidden><div class="ped-c" role="dialog" aria-modal="true" aria-labelledby="pedTit" id="pedC"></div></div>
 
 <script src="../comun/productos.js"></script>
+<script src="../clientes/clientes-guardar.js"></script>
+<script src="facturas-suplente.js"></script>
+<script src="facturas-deposito.js"></script>
 <script>
 (function(){
 'use strict';
@@ -328,7 +332,7 @@ function totals(inv){
   const pagado=ants.reduce((a,x)=>a+num(x.monto),0);
   // sin anticipo anotado y con prendas sobre pedido: "Ordena con" y el resto (con envío) a liquidar
   const sp=items.filter(i=>SOBRE_PEDIDO.test(i.desc||''));
-  const ordena=ants.length?0:sp.reduce((a,i)=>a+Math.ceil(num(i.precio)*.25/10)*10,0);
+  const ordena=ants.length?0:num(inv.ordenaCon)>0?Math.min(num(inv.ordenaCon),tot):sp.reduce((a,i)=>a+Math.ceil(num(i.precio)*.25/10)*10,0);
   return {sub,envio,tot,ants,pagado,rest:tot-pagado,ordena,resto:tot-ordena,limite:ordena?fechaLimite(inv.fecha):''};
 }
 const SOBRE_PEDIDO=/sobre pedido|preventa|en camino|drop|early access/i;
@@ -348,7 +352,7 @@ function newInvoice(){
   const last=facturas[0]||{};
   return normalize({
     id:'f'+uid(), marca:last.marca||'', ubicacion:last.ubicacion||'',
-    pedido:nextPedido(last), fecha:todayISO(), cliente:'', clienteNum:'', telefono:'', items:[blankItem()],
+    pedido:nextPedido(facturas.find(f=>f.origen!=='suplente')), fecha:todayISO(), cliente:'', clienteNum:'', telefono:'', items:[blankItem()],
     envio:0, anticipos:[],
     gracias:last.gracias||'MUCHAS GRACIAS POR TU COMPRA', leyenda:last.leyenda!=null&&last.leyenda!==''?last.leyenda:DEF_LEY
   });
@@ -412,6 +416,7 @@ async function initBackend(){
 }
 function boot(){
   setTimeout(revisarPedido,0);
+  setTimeout(()=>window.FWSuplente&&FWSuplente.revisar(),0);
   if(userEdited){ saveNow(false); setSave('pending','Sin guardar'); return; }
   if(facturas.length) openInvoice(facturas[0].id,true);
   else { cur=newInvoice(); renderAll(); setSave('', backend==='db'?'Listo':'Se guarda en este dispositivo'); }
@@ -436,7 +441,7 @@ function itemHTML(it,i){
         '<input class="sr" type="file" accept="image/*" data-a="foto">'+
       '</label>'+
       '<div class="item-f">'+
-        '<div class="row-h"><span class="n">Prenda '+(i+1)+'</span><button type="button" class="x" data-a="del">Quitar</button></div>'+
+        '<div class="row-h"><span class="n">Prenda '+(i+1)+(it.codigo?' · '+esc(it.codigo):'')+'</span><button type="button" class="x" data-a="del">Quitar</button></div>'+
         '<input data-k="nombre" value="'+esc(it.nombre)+'" placeholder="Nombre de la prenda" aria-label="Nombre de la prenda '+(i+1)+'">'+
         '<input data-k="desc" value="'+esc(it.desc)+'" placeholder="Descripción corta (opcional)" aria-label="Descripción de la prenda '+(i+1)+'">'+
         '<div class="money"><span>$</span><input data-k="precio" inputmode="decimal" value="'+esc(it.precio)+'" placeholder="Precio" aria-label="Precio de la prenda '+(i+1)+'"></div>'+
@@ -477,6 +482,7 @@ function refresh(){
   $('#sum').innerHTML=h;
   $('#dockLabel').textContent=fin.label; $('#dockRest').textContent=money(fin.val);
   updateChat(); schedulePreview();
+  if(window.FWDeposito) FWDeposito.pintar(cur);
 }
 function finalLine(t){
   if(!t.ants.length) return {label:'Total a pagar',val:t.tot,col:'green'};
@@ -720,7 +726,7 @@ async function renderPreview(){
   const blob=await new Promise(r=>canvas.toBlob(r,'image/png'));
   if(!blob||v!==changeVer) return;
   lastBlob=blob; lastVer=v;
-  const u=URL.createObjectURL(blob); pvImg.src=u; if(lastURL) URL.revokeObjectURL(lastURL); lastURL=u;
+  const u=URL.createObjectURL(blob); pvImg.src=u; pvImg.dataset.pedido=cur.pedido||''; if(lastURL) URL.revokeObjectURL(lastURL); lastURL=u;
 }
 async function currentBlob(){ if(lastBlob&&lastVer===changeVer) return lastBlob; clearTimeout(pvTimer); await renderPreview(); return lastVer===changeVer?lastBlob:null; }
 mqDesk.addEventListener('change',()=>{ if(mqDesk.matches) renderPreview(); });
@@ -796,7 +802,7 @@ function renderList(){
     const th=first?'<img class="th" src="'+esc(fotoSrc(first.foto))+'" alt="">':'<span class="th"></span>';
     const amt=t.ants.length&&t.rest<=0?'Liquidado':(t.ants.length?'Resta ':'')+money(fin.val);
     return '<div class="row'+(cur&&cur.id===f.id?' cur':'')+'" data-id="'+esc(f.id)+'">'+th+
-      '<button type="button" class="open" data-a="open"><b>'+esc((f.cliente||'').trim()||'Sin nombre')+'</b><small>#'+esc(f.pedido||'')+(f.fecha?', '+esc(fechaCorta(f.fecha)):'')+(f.clienteNum?' · Cliente #'+esc(numCli(f.clienteNum)):'')+'</small></button>'+
+      '<button type="button" class="open" data-a="open"><b>'+esc((f.cliente||'').trim()||'Sin nombre')+'</b><small>#'+esc(f.pedido||'')+(f.fecha?', '+esc(fechaCorta(f.fecha)):'')+(f.clienteNum?' · Cliente #'+esc(numCli(f.clienteNum)):'')+(window.FWDeposito&&FWDeposito.estado(f)?' · '+FWDeposito.estado(f):'')+'</small></button>'+
       '<div class="side"><span class="amt">'+amt+'</span><button type="button" class="del" data-a="del">'+(delArm===f.id?'¿Eliminar? Toca otra vez':'Eliminar')+'</button></div></div>';
   }).join('');
 }
@@ -893,7 +899,7 @@ async function guardarPedido(){
   const inv=newInvoice();
   Object.assign(inv,{pedido:p.c,origen:'tienda',fecha:p.f||todayISO(),cliente:cli?cli.nombre:(p.n||''),clienteNum:cli?cli.num:'',telefono:p.t||'',envio:num(p.env),anticipos:[]});
   if(!inv.marca) inv.marca='FITWEARMX';
-  inv.items=p.i.map(x=>({k:uid(),nombre:x[0]||'',desc:[x[1],x[2],x[6]].filter(Boolean).join(' · '),talla:x[3]||'',precio:num(x[4]),foto:null}));
+  inv.items=p.i.map(x=>({k:uid(),nombre:x[0]||'',desc:[x[1],x[2],x[6]].filter(Boolean).join(' · '),talla:x[3]||'',precio:num(x[4]),foto:null,codigo:/^FW-\d+$/.test(x[7]||'')?x[7]:''}));
   // las fotos se copian de la tienda a la factura (más ligeras, como cuando subes una)
   for(let k=0;k<p.i.length;k++){ const src=p.i[k][5]; if(!src) continue; b.textContent='Copiando fotos… '+(k+1)+' de '+p.i.length;
     try{ const bl=await fetch(fotoTienda(src)).then(r=>{ if(!r.ok) throw 0; return r.blob(); }); const sm=await compress(bl,520,.72); inv.items[k].foto={data:await toDataURL(sm.blob),zoom:1,x:.5,y:.5}; }catch(e){} }
@@ -956,7 +962,7 @@ $('#catBack').addEventListener('click',()=>{ $('#catPick').hidden=true; $('#catL
 $('#catTallas').addEventListener('click',async e=>{
   const b=e.target.closest('[data-ct]'); if(!b||!catSel||!cur) return;
   const {p,c}=catSel, f=catFoto(p,c.k);
-  const it=Object.assign(blankItem(),{nombre:(p.nombre||'')+(c.nombre&&(p.colores||[]).length>1?' – '+c.nombre:''),desc:[p.descripcion,(p.colores||[]).length<=1?c.nombre:''].filter(Boolean).join(' · '),talla:b.dataset.ct,precio:(c.precio||p.precio)?String(c.precio||p.precio):''});
+  const it=Object.assign(blankItem(),{nombre:(p.nombre||'')+(c.nombre&&(p.colores||[]).length>1?' – '+c.nombre:''),desc:[p.descripcion,(p.colores||[]).length<=1?c.nombre:''].filter(Boolean).join(' · '),talla:b.dataset.ct,precio:(c.precio||p.precio)?String(c.precio||p.precio):'',codigo:c.codigo||p.codigo||''});
   if(f){ try{ const sm=await compress(f.blob,520,.72); it.foto={data:await toDataURL(sm.blob),zoom:1,x:.5,y:.5}; }catch(err){} }
   let quedan=null;
   if(p.estado==='disponible'&&b.dataset.ct&&window.FWProductos){ quedan=await FWProductos.mover(p.id,c.k,b.dataset.ct,-1); if(quedan!==null) it.inv={p:p.id,c:c.k,t:b.dataset.ct}; }
@@ -996,6 +1002,15 @@ $('#bkImport').addEventListener('change',async e=>{
 /* ---------- aviso ---------- */
 let tt=null;
 function toast(s){ const el=$('#toast'); el.textContent=s; el.classList.add('on'); clearTimeout(tt); tt=setTimeout(()=>el.classList.remove('on'),2600); }
+
+/* ---------- lo que usan facturas-suplente.js y facturas-deposito.js ---------- */
+async function quedo(inv){ cur=inv; dirty=true; lastBlob=null; renderAll(); saveNow(true); await q; const g=lsRead()[inv.id]; return !!g&&g.updatedAt===cur.updatedAt; }
+window.FWFacturas={num,money,esc,uid,toast,quitarHash,hoy:todayISO,total:f=>totals(f).tot,
+  listo:()=>backend!=='pending', actual:()=>cur, guardadas:()=>Object.values(lsRead()),
+  abrir:id=>{ loadLocal(); openInvoice(id,true); }, verImagen:()=>{ if(!mqDesk.matches) openPreview(); else renderPreview(); },
+  fotoDe:async u=>{ const bl=await fetch(u).then(r=>{ if(!r.ok) throw 0; return r.blob(); }); return toDataURL((await compress(bl,520,.72)).blob); },
+  crear:async datos=>{ saveNow(true); const inv=Object.assign(newInvoice(),datos); if(!inv.marca) inv.marca='FITWEARMX'; const ok=await quedo(normalize(inv)); window.scrollTo(0,0); return ok; },
+  anotar:async(id,ant,c)=>{ if(!cur||cur.id!==id) return false; const inv=clone(cur); inv.anticipos.push(ant); inv.clienteNum=numCli(c.num); if(c.nombre) inv.cliente=c.nombre; return quedo(inv); }};
 
 /* ---------- inicio ---------- */
 cur=newInvoice(); renderAll();
