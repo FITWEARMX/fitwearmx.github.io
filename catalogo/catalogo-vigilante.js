@@ -21,6 +21,14 @@
   const hOf=l=>((l||'').match(/products\/([^?#/]+)/)||[])[1]||'';
   const lee=()=>{ try{ return JSON.parse(localStorage.getItem(KEY)||'{}'); }catch(e){ return {}; } };
   const guarda=o=>{ try{ localStorage.setItem(KEY,JSON.stringify(o)); }catch(e){} };
+  // 28-nov (dueño): no contar en "faltan" lo que NO es ropa (stickers, tarjetas…; mismo filtro que el robot de marcas)
+  // ni lo que el dueño quitó a propósito (descartados.json, copia de la extensión): se muestran aparte
+  const NO_ROPA=/gift ?card|shipping|protection|insurance|route|warranty|donation|sticker|e-?gift/i;
+  const claveDe=(sitio,h)=>String(sitio).replace(/^https?:\/\/(www\.)?/i,'').replace(/\/.*$/,'').toLowerCase()+'/'+String(h).toLowerCase();
+  async function leerQuitadas(){
+    try{ const r=await fetch('descartados.json',{cache:'no-cache'}); if(!r.ok) return new Set();
+      return new Set(((await r.json()).claves)||[]); }catch(e){ return new Set(); }
+  }
 
   async function leerCol(sitio,col){
     const out=[];
@@ -40,7 +48,8 @@
   }
 
   async function revisar(){
-    const res={cuando:Date.now(),faltan:[],ocultas:[],errores:[],revisadas:0};
+    const res={cuando:Date.now(),faltan:[],ocultas:[],quitadas:[],noRopa:[],errores:[],revisadas:0};
+    const quitadas=await leerQuitadas();
     const mios=new Map();
     // si la misma prenda está en dos (ej. "New Colors" juntada en la otra), cuenta la que sí sale en la tienda
     const sale=p=>p.enTienda!==false&&H.base(p)!=='agotado';
@@ -53,7 +62,11 @@
           res.revisadas++;
           const m=mios.get(p.handle);
           const it={marca:v.marca,col,nombre:p.title,link:v.sitio+'/products/'+p.handle};
-          if(!m) res.faltan.push(it);
+          if(!m){
+            if(NO_ROPA.test(p.title+' '+(p.product_type||''))) res.noRopa.push(it);
+            else if(quitadas.has(claveDe(v.sitio,p.handle))) res.quitadas.push(it);
+            else res.faltan.push(it);
+          }
           else if(m.enTienda===false||H.base(m)==='agotado') res.ocultas.push({...it,nombre:m.nombre});
         }
         await dormir(1500);
@@ -61,7 +74,7 @@
     }
     // quitar repetidas (una prenda puede estar en dos colecciones)
     const uniq=a=>[...new Map(a.map(x=>[x.link,x])).values()];
-    res.faltan=uniq(res.faltan); res.ocultas=uniq(res.ocultas);
+    res.faltan=uniq(res.faltan); res.ocultas=uniq(res.ocultas); res.quitadas=uniq(res.quitadas); res.noRopa=uniq(res.noRopa);
     guarda(res); pintar(res); return res;
   }
 
@@ -90,14 +103,15 @@
 
   function pintar(r){
     const est=document.querySelector('#vgEstado'); if(!r||!r.cuando){ if(est) est.textContent='Todavía no revisa.'; return; }
-    const nF=r.faltan.length, nO=r.ocultas.length, nE=r.errores.length;
+    const nF=r.faltan.length, nO=r.ocultas.length, nE=r.errores.length, qu=r.quitadas||[], nr=r.noRopa||[];
+    const aparte=[qu.length?qu.length+' que quitaste tú':'',nr.length?nr.length+' que no son ropa':''].filter(Boolean).join(' y ');
     // resumen por marca: "Darc Sport: faltan 3 · Breathe Divinity: 2 ocultas"
     const porMarca=[...new Set([...r.faltan,...r.ocultas].map(x=>x.marca||'YoungLA'))].map(m=>{
       const f=r.faltan.filter(x=>(x.marca||'YoungLA')===m).length, o=r.ocultas.filter(x=>(x.marca||'YoungLA')===m).length;
       return m+': '+[f?'faltan '+f:'',o?o+' ocultas':''].filter(Boolean).join(' y '); }).join(' · ');
     const txt=nE?'⚠️ No pude revisar todo: '+r.errores.join(' · ')+(porMarca?' · '+porMarca:'')
       :(nF||nO)?'⚠️ '+porMarca+'.'
-      :'✅ Completo: las '+r.revisadas+' prendas que vigilo están en tu tienda.';
+      :'✅ Completo: todo lo que vigilo está en tu tienda.'+(aparte?' (No cuento '+aparte+'.)':'');
     if(est) est.textContent=txt+' (revisado '+hora(r.cuando)+')';
     bar.textContent=txt+' Pícale para ver la lista.';
     bar.style.background=nE?'#fff3cd':'#fde2e1'; bar.style.color=nE?'#6b4e00':'#8a1c12';
@@ -105,11 +119,15 @@
     const lis=(t,a)=>a.length?'<p style="margin:10px 0 6px"><b>'+t+' ('+a.length+')</b></p>'+a.slice(0,200).map(x=>'<div style="margin:3px 0">• <a href="'+esc(x.link)+'" target="_blank" rel="noopener">'+esc(x.nombre)+'</a> <small style="color:#76767b">'+esc((x.marca||'')+' · '+x.col)+'</small></div>').join(''):'';
     document.querySelector('#vgLista').innerHTML='<p style="margin:0;color:#76767b">'+esc(txt)+'</p>'+
       (nE?'<p style="color:#8a6d00">'+r.errores.map(esc).join('<br>')+'</p>':'')+lis('Faltan',r.faltan)+lis('Ocultas (no salen en la tienda)',r.ocultas)+
+      lis('Las quitaste tú (no cuentan; el robot no las regresa)',qu)+lis('No son ropa (no cuentan)',nr)+
       ((nF||nO)?'<p style="margin-top:12px;color:#76767b;font-size:13px">Las carga el robot de la extensión (chat 7). Si siguen faltando en la siguiente revisión, avísale a Claude.</p>':'');
   }
 
   pintar(lee());
-  const toca=()=>{ const r=lee(); if(!r.cuando||Date.now()-r.cuando>CADA) revisar(); };
-  setTimeout(toca,90000); setInterval(toca,30*60*1000);
+  // 28-nov: también revisa de nuevo si el robot metió prendas después de la última revisión (así el rojo no se queda viejo)
+  // y luego luego si la revisión guardada es de antes de separar "las quitaste tú" / "no son ropa"
+  const ultCambio=()=>(H.productos()||[]).reduce((m,p)=>Math.max(m,+new Date(p.createdAt||0)||0),0);
+  const toca=()=>{ const r=lee(); if(!r.cuando||Date.now()-r.cuando>CADA||!r.quitadas||(ultCambio()>r.cuando&&Date.now()-r.cuando>20*60*1000)) revisar(); };
+  setTimeout(toca,lee().quitadas?90000:15000); setInterval(toca,30*60*1000);
   window.FWVigilante={revisar,ultimo:lee};
 })();

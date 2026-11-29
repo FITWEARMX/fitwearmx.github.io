@@ -1179,7 +1179,13 @@ function pintarGH(){
 function leerGH(){ GH.user=$('#ghUser').value.trim(); GH.repo=$('#ghRepo').value.trim(); GH.token=$('#ghToken').value.trim(); GH.clave=$('#ghClave').value.trim();
   GH.claves=GH.claves||{}; document.querySelectorAll('[data-clave-marca]').forEach(i=>{ const v=i.value.trim(); if(v) GH.claves[i.dataset.claveMarca]=v; else delete GH.claves[i.dataset.claveMarca]; }); try{ localStorage.setItem(GH_KEY,JSON.stringify(GH)); }catch(e){} }
 pintarGH(); // llena usuario, repositorio y llave desde que abre (si no, "Publicar tienda" los guardaba vacíos)
-const dormir=ms=>new Promise(r=>setTimeout(r,ms));
+// 28-nov: con la pestaña escondida Chrome frena los relojes de la página (1 vez por minuto) y "Publicar" subía ~1 foto por minuto.
+// Los relojes de un Worker no se frenan así: la pausa entre fotos sigue siendo de 1 s aunque no veas la pestaña.
+const dormir=(()=>{ let w=null, n=0; const esperan=new Map();
+  try{ w=new Worker(URL.createObjectURL(new Blob(['onmessage=e=>setTimeout(()=>postMessage(e.data[0]),e.data[1])'],{type:'text/javascript'})));
+    w.onmessage=e=>{ const r=esperan.get(e.data); if(r){ esperan.delete(e.data); r(); } }; }catch(e){ w=null; }
+  return ms=>new Promise(r=>{ if(!w) return setTimeout(r,ms); const id=++n; esperan.set(id,r); w.postMessage([id,ms]); });
+})();
 async function gh(path,opt,intento){
   opt=opt||{}; intento=intento||0;
   const esperar=async(seg,txt)=>{ const antes=$('#pubStatus').textContent; for(let s=seg;s>0;s--){ estado(txt+' '+s+' s…'); await dormir(1000); } estado(antes); };
