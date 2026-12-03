@@ -109,7 +109,7 @@ async function armarPared(prendas, letrero, _fecha, titulo = 'BLACK FRIDAY') {
     const liq = 'LIQUIDAS CON ' + din(m.liquida), meta = anchoPartes(ordena), base = anchoPartes([{ t: liq, f: LETRA_BA(600, 40), ls: 4 }]);
     const tam = Math.max(40, Math.min(66, Math.round(40 * meta / base)));
     T.push(textoPartes(t, paso, PARED.yLiquida, [{ t: liq, f: LETRA_BA(600, tam), c: PARED.piedra, ls: Math.round(tam / 10) }]));
-    if (i) T.push(nuevoClip('transicion', { ini: t, dur: 0.18, crece: 0.12 }));
+    // sin transición entre prendas: solo la prenda hace zoom; letras y precios nada más cambian
   }
   const [uno, ...resto] = String(letrero || '').toUpperCase().split('·').map(s => s.trim()).filter(Boolean);
   const etiqueta = [{ t: uno || 'YOUNGLA', f: LETRA_BA(600, 40), c: PARED.piedra, ls: 14, gap: 22 }];
@@ -138,3 +138,13 @@ function tarjetaPared() {
 }
 $('rejillaPlantillas').prepend(tarjetaPared());
 $('atajos').prepend(tarjetaPared());
+
+// Movimiento continuo para escenas quietas (puerta, logo): zoom lento para que el video nunca se vea trabado.
+for (const tipo of ['puerta', 'logo']) {
+  const base = DIBUJAR[tipo];
+  DIBUJAR[tipo] = (c, lt) => {
+    if (!c.zoomLento) return base(c, lt);
+    const z = 1 + c.zoomLento * clamp(lt / c.dur);
+    ctx.save(); ctx.translate(W / 2, H / 2); ctx.scale(z, z); ctx.translate(-W / 2, -H / 2); base(c, lt); ctx.restore();
+  };
+}

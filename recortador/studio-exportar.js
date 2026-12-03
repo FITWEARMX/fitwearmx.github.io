@@ -70,7 +70,7 @@ async function exportarCuadros() {
   if (tocando) pausa();
   const fps = P.fps === 60 ? 60 : 30, dur = duracion(), n = Math.ceil(dur * fps), sr = 48000;
   const E = tamCalidad();
-  const cfgV = { codec: E > 1 ? 'avc1.640033' : 'avc1.640028', width: W * E, height: H * E, bitrate: E > 1 ? 45e6 : 20e6, framerate: fps };
+  const cfgV = { codec: E > 1 ? 'avc1.640033' : 'avc1.640028', width: W * E, height: H * E, bitrate: E > 1 ? 80e6 : 20e6, framerate: fps };
   if (!(await VideoEncoder.isConfigSupported(cfgV)).supported) cfgV.codec = 'avc1.4d0028';
   exportando = true; posterExp = null; $('bExportar').disabled = true; verVista('editor');
   $('progreso').style.display = 'block'; $('aviso').textContent = 'Mezclando el audio…';

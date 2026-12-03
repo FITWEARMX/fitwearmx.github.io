@@ -40,12 +40,21 @@ async function mascaraBuena(blob, avisar) {
       grande[id++] = tt > N * 0.004; }
     for (let i = 0; i < N; i++) if (!bg[i] && grande[comp[i]]) al[i] = 255;
   }
-  // rellena huecos dentro de la prenda (lo transparente que no toca la orilla)
+  // quita pedacitos sueltos (humo, ramas, puntos del fondo): se queda solo lo grande
+  { const comp = new Int32Array(N).fill(-1), cc = new Int32Array(N), tam = []; let id = 0, mayor = 0;
+    for (let i = 0; i < N; i++) { if (al[i] < 128 || comp[i] >= 0) continue; let hh = 0, tt = 0; cc[tt++] = i; comp[i] = id;
+      while (hh < tt) { const p = cc[hh++]; for (const v of vecinos(p, p % W0)) { if (v < 0 || v >= N || al[v] < 128 || comp[v] >= 0) continue; comp[v] = id; cc[tt++] = v; } }
+      tam[id] = tt; mayor = Math.max(mayor, tt); id++; }
+    for (let i = 0; i < N; i++) if (comp[i] >= 0 && tam[comp[i]] < mayor * 0.04) al[i] = 0; }
+  // rellena huecos dentro de la prenda (solo en fotos de estudio: en fotos con escena el hueco entre brazo y cuerpo es fondo)
+  if (desv < 14) {
   const fuera = new Uint8Array(N), c2 = new Int32Array(N); let h = 0, t = 0;
   const pon = p => { if (!fuera[p] && al[p] < 128) { fuera[p] = 1; c2[t++] = p; } };
   for (let x = 0; x < W0; x++) { pon(x); pon((H0 - 1) * W0 + x); } for (let y = 0; y < H0; y++) { pon(y * W0); pon(y * W0 + W0 - 1); }
   while (h < t) { const p = c2[h++], x = p % W0; if (x > 0) pon(p - 1); if (x < W0 - 1) pon(p + 1); if (p >= W0) pon(p - W0); if (p < N - W0) pon(p + W0); }
-  for (let i = 0; i < N; i++) { if (!fuera[i]) al[i] = 255; D[i * 4 + 3] = al[i]; }
+  for (let i = 0; i < N; i++) if (!fuera[i]) al[i] = 255;
+  }
+  for (let i = 0; i < N; i++) D[i * 4 + 3] = al[i];
   q.putImageData(img, 0, 0);
   return new Promise(ok => cv.toBlob(ok, 'image/png'));
 }
