@@ -192,11 +192,12 @@
         <h2>1 · Tomas <span class="pill" id="vNTomas"></span></h2>
         <div class="acciones">
           <label class="tam">Cortes <input type="range" id="vSens" min="1" max="10" value="5" title="Más alto = corta más"></label>
+          <button type="button" id="vBajarTodas" title="Baja cada toma como su propio video MP4 en 4K 60 fps">⬇️ Bajar cada toma (4K 60)</button>
           <button type="button" id="vTodas">Agregar todas</button>
           <button type="button" id="vNinguna">Quitar todas</button>
         </div>
       </div>
-      <div class="hint">Toca las tomas en el orden que las quieres: la primera que toques es la <b>1</b>, luego la <b>2</b>… Tócala otra vez para quitarla. <b>▶</b> la ve sola · <b>⤵</b> la une con la siguiente si cortó de más.</div>
+      <div class="hint">Toca las tomas en el orden que las quieres: la primera que toques es la <b>1</b>, luego la <b>2</b>… Tócala otra vez para quitarla. <b>▶</b> la ve sola · <b>⤵</b> la une con la siguiente si cortó de más · <b>⬇</b> la baja sola en 4K 60 fps (MP4 con su sonido).</div>
       <div class="tomas" id="vTomas"></div>
     </section>
 
@@ -1179,12 +1180,13 @@ function pintarTomas() {
     div.title = t.vid.nombre + ' · ' + seg(t.start) + ' – ' + seg(t.end);
     div.innerHTML = '<img alt=""><span class="num">' + (pos + 1) + '</span><span class="dur">' + seg(t.dur) + '</span>' +
       '<span class="cols">' + t.cols.map(c => '<i style="background:' + c + '"></i>').join('') + '</span>' +
-      '<div class="tbtn"><button type="button" data-a="ver" title="Ver esta toma">▶</button>' +
+      '<div class="tbtn"><button type="button" data-a="ver" title="Ver esta toma">▶</button><button type="button" data-a="bajar" title="Bajar esta toma sola en 4K 60 fps">⬇</button>' +
       (V.tomas[i + 1] && V.tomas[i + 1].vid === t.vid ? '<button type="button" data-a="unir" title="Unir con la siguiente">⤵</button>' : '') + '</div>';
     div.querySelector('img').src = t.img;
     div.onclick = e => {
       const a = e.target.dataset.a;
       if (a === 'ver') return reproducir({ sola: t });
+      if (a === 'bajar') return bajarTomas([t]);
       if (a === 'unir') return unir(i);
       const p = V.orden.indexOf(t);
       if (p >= 0) V.orden.splice(p, 1); else V.orden.push(t);
@@ -1647,6 +1649,77 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && grabadora) $('vExpTxt').textContent = '⚠️ Cambiaste de pestaña: el video puede salir trabado. Regresa y vuelve a exportar.';
 });
 window.addEventListener('beforeunload', e => { if (V.orden.length) { e.preventDefault(); e.returnValue = ''; } });
+
+// ---------- Bajar cada toma por separado: MP4 4K 60 fps con su sonido (cuadro por cuadro, no en tiempo real) ----------
+const audiosVid = new Map();
+async function audioDe(vid) {
+  if (audiosVid.has(vid)) return audiosVid.get(vid);
+  let buf = null;
+  try { const ab = await (await fetch(vid.url)).arrayBuffer(); buf = await new OfflineAudioContext(2, 48000, 48000).decodeAudioData(ab); } catch (e) {}
+  audiosVid.set(vid, buf); return buf;
+}
+const elBajar = document.createElement('video'); elBajar.muted = true; elBajar.playsInline = true; elBajar.preload = 'auto';
+let bajando = false;
+async function bajarUnaToma(t, n, de) {
+  const { Muxer, ArrayBufferTarget } = await import('https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/+esm');
+  const fps = 60, el = elBajar;
+  if (el._url !== t.vid.url) { el._url = t.vid.url; el.src = t.vid.url; await esperar(el, 'loadeddata'); }
+  // 4K: el lado largo a 3840 en el formato que escogiste (9:16 → 2160×3840)
+  const fa = formato(), W = fa < 1 ? 2160 : 3840, H = Math.round(W / fa / 2) * 2;
+  lienzo.width = W; lienzo.height = H; if (gl) gl.viewport(0, 0, W, H);
+  const cfg = { codec: 'avc1.640034', width: W, height: H, bitrate: 50e6, framerate: fps };
+  if (!(await VideoEncoder.isConfigSupported(cfg)).supported) cfg.codec = 'avc1.640033';
+  const buf = $('vBajarSonido') && !$('vBajarSonido').checked ? null : await audioDe(t.vid), sr = buf ? buf.sampleRate : 48000;
+  const mux = new Muxer({ target: new ArrayBufferTarget(), fastStart: 'in-memory', video: { codec: 'avc', width: W, height: H, frameRate: fps }, ...(buf ? { audio: { codec: 'aac', numberOfChannels: 2, sampleRate: sr } } : {}) });
+  let err = null;
+  const ve = new VideoEncoder({ output: (c, m) => mux.addVideoChunk(c, m), error: e => err = e }); ve.configure(cfg);
+  let N = Math.max(1, Math.round(t.dur * fps));
+  // si en la orilla de la toma se cuela un pedacito de la siguiente (corte brusco), ahí se para
+  const saltos = []; let fAnt = null;
+  for (let i = 0; i < N && !err; i++) {
+    await irA(el, Math.min(t.end - 0.001, t.start + i / fps));
+    const f = firma(el);
+    if (fAnt) { const dd = dist(fAnt, f); const med = saltos.length ? saltos.slice().sort((a, b) => a - b)[saltos.length >> 1] : 0;
+      if (i > 18 && dd > Math.max(0.05, med * 6)) { N = i; break; } if (dd > 0) saltos.push(dd); }
+    fAnt = f;
+    dibujar(el);
+    const vf = new VideoFrame(lienzo, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) });
+    ve.encode(vf, { keyFrame: i % fps === 0 }); vf.close();
+    if (ve.encodeQueueSize > 4) await new Promise(r => ve.addEventListener('dequeue', r, { once: true }));
+    if (i % 10 === 0) estado(`Bajando toma ${n} de ${de} en 4K 60 fps… cuadro ${i} de ${N}`, i / N);
+  }
+  if (buf) {
+    const ae = new AudioEncoder({ output: (c, m) => mux.addAudioChunk(c, m), error: e => err = e });
+    ae.configure({ codec: 'mp4a.40.2', numberOfChannels: 2, sampleRate: sr, bitrate: 256000 });
+    const a0 = Math.floor(t.start * sr), largo = Math.floor(N / fps * sr), L = buf.getChannelData(0), R = buf.getChannelData(buf.numberOfChannels > 1 ? 1 : 0), fade = Math.floor(0.02 * sr);
+    for (let i = 0; i < largo; i += 1024) {
+      const k = Math.min(1024, largo - i), d = new Float32Array(k * 2);
+      for (let j = 0; j < k; j++) { const q = i + j, v = Math.min(1, q / fade, (largo - q) / fade); d[j] = (L[a0 + q] || 0) * v; d[k + j] = (R[a0 + q] || 0) * v; }
+      const ad = new AudioData({ format: 'f32-planar', sampleRate: sr, numberOfFrames: k, numberOfChannels: 2, timestamp: Math.round(i / sr * 1e6), data: d }); ae.encode(ad); ad.close();
+    }
+    await ae.flush();
+  }
+  await ve.flush(); if (err) throw err;
+  mux.finalize();
+  const base = t.vid.nombre.replace(/\.[^.]+$/, '').slice(0, 30), nom = `toma-${String(V.tomas.indexOf(t) + 1).padStart(2, '0')}-${base}-${t.start.toFixed(1)}s-4K60.mp4`;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([mux.target.buffer], { type: 'video/mp4' })); a.download = nom; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+async function bajarTomas(lista) {
+  if (bajando) return;
+  if (!window.VideoEncoder || !window.AudioEncoder) { alert('Para bajar en 4K usa Google Chrome actualizado en la Mac.'); return; }
+  if (corriendo) detener();
+  bajando = true; $('vBajarTodas').disabled = true;
+  try { for (let i = 0; i < lista.length; i++) await bajarUnaToma(lista[i], i + 1, lista.length); estado('✅ Listo: ' + lista.length + (lista.length > 1 ? ' tomas bajadas' : ' toma bajada') + ' en 4K 60 fps (revisa Descargas).', 1); setTimeout(() => { if (!bajando) estado(''); }, 6000); }
+  catch (e) { console.error(e); estado(''); alert('No se pudo bajar: ' + (e.message || e)); }
+  bajando = false; $('vBajarTodas').disabled = false; tamLienzo(false); dibujarQuieto();
+}
+$('vBajarTodas').onclick = () => {
+  const lista = V.orden.length ? V.orden.slice() : V.tomas.slice();
+  if (!lista.length) return;
+  if (lista.length > 1 && !confirm(`Se van a bajar ${lista.length} videos por separado (${V.orden.length ? 'las que elegiste' : 'todas las tomas'}), en 4K 60 fps. Si Chrome pregunta por "descargar varios archivos", dale Permitir. ¿Empiezo?`)) return;
+  bajarTomas(lista);
+};
 
 pintarSliders();
 })();

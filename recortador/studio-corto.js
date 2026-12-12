@@ -33,7 +33,7 @@ async function cSubir(files) {
   C.pedazos = []; cAviso(`Listo: ${C.material.filter(m => m.tipo === 'video').length} videos y ${C.material.filter(m => m.tipo === 'foto').length} fotos. Pica “🎞 Elegir pedacitos y fotos”.`);
 }
 const cTam = m => m.vid ? [m.vid.videoWidth, m.vid.videoHeight] : [m.img.naturalWidth, m.img.naturalHeight];
-async function cLogo(src) { if (!C.imgs[src]) C.imgs[src] = await cImg(src); return C.imgs[src]; }
+async function cLogo(src) { if (src === 'sin-logo' || /^subido:/.test(src)) return C.imgs[src] || null; if (!C.imgs[src]) C.imgs[src] = await cImg(src); return C.imgs[src]; }
 
 // ---------- armar solo: grupos de 1-3 fotos y entre cada grupo un corte de video ----------
 // Cada video se parte en pedazos distintos (se brinca el primer 0.4 s y el último 0.6 s); encuadres abierto/medio/cerrado para que no se repita.
@@ -159,6 +159,7 @@ async function cPreparar() { await Promise.all([cLogo(C.marca), cLogo('logo-fw-b
 async function cAudio() {
   const T = cTotal();
   if (C.audio && C.audio.duration >= T) return C.audio;
+  if (C.musica) return (C.audio = cRecorta(C.musica, C.musicaDesde || 0, T + 0.5));
   if (C.estilo === 'cine' && window.mRitmo) return (C.audio = await mRitmo(T + 0.5));
   const wav = await crearRitmo(C.bpm, T + 1), ac = new (window.AudioContext || window.webkitAudioContext)();
   C.audio = await ac.decodeAudioData(await wav.arrayBuffer()); ac.close(); return C.audio;
@@ -198,13 +199,13 @@ function cCalidad(esc, fps) { C.esc = esc; C.fps = fps; cc.width = CW * esc; cc.
 
 // ---------- ventana ----------
 const cEst = document.createElement('style');
-cEst.textContent = `.c-caja{width:min(1100px,100%)}.c-cuerpo{display:grid;grid-template-columns:1fr 300px;gap:14px;padding:14px;overflow:auto}
+cEst.textContent = `.c-caja{width:min(1100px,100%)}.c-cuerpo{display:grid;grid-template-columns:1fr 320px;gap:14px;padding:14px;overflow:auto}
 .c-cuerpo h4{margin:12px 0 6px;font-size:.75rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:.06em}.c-cuerpo h4:first-child{margin-top:0}
 .c-campo{width:100%;background:var(--bg);color:#fff;border:1px solid var(--border);border-radius:10px;padding:7px 9px;font:inherit;box-sizing:border-box;margin-bottom:6px}
 .c-tomas{display:flex;flex-direction:column;gap:6px;max-height:56vh;overflow:auto}.c-toma{display:grid;grid-template-columns:44px 1fr auto;gap:8px;align-items:center;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:6px}
 .c-toma .ft{width:44px;height:56px;border-radius:6px;background:#222 center/cover;display:grid;place-items:center;font-size:1.2rem}.c-toma .ed{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:.8rem;color:var(--text-muted)}
 .c-toma input,.c-toma select{background:#0008;color:#fff;border:1px solid var(--border);border-radius:6px;padding:2px 4px;font:inherit;font-size:.8rem;width:64px}.c-toma select{width:auto}.c-toma .bt button{padding:2px 7px}
-.c-vista canvas{width:100%;max-width:300px;aspect-ratio:9/16;border-radius:12px;background:#000;display:block}.c-acc{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.c-vista{position:sticky;top:0;align-self:start}.c-vista canvas{width:100%;max-width:300px;aspect-ratio:9/16;border-radius:12px;background:#000;display:block}.c-acc{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 @media (max-width:760px){.c-cuerpo{grid-template-columns:1fr}}`;
 document.head.append(cEst);
 const cModal = document.createElement('div'); cModal.className = 'modal'; cModal.id = 'modalCorto'; cModal.hidden = true;
@@ -212,10 +213,10 @@ cModal.innerHTML = `<div class="modal-caja c-caja"><div class="modal-top"><b>�
 <div class="c-cuerpo"><div><h4>1 · Material (fotos y videos, todos los que quieras)</h4>
 <div class="c-acc"><button type="button" id="cSubirB">＋ Subir fotos o videos</button><button type="button" id="cCarpetaB">📁 Subir carpeta</button><button type="button" class="pri" id="cElegirB">🎞 Elegir pedacitos y fotos</button><button type="button" id="cArmarB">✨ Armar solo</button></div>
 <input type="file" id="cArchivos" accept="image/*,video/*,.mov,.mp4,.m4v" multiple hidden><input type="file" id="cCarpeta" webkitdirectory multiple hidden>
-<h4>2 · Tomas (cada video: desde qué segundo y qué tan cerca)</h4><div class="c-tomas" id="cTomas"><p class="vacio">Sube tu material y pica “Armar solo”.</p></div></div>
-<div class="c-vista"><h4>Estilo</h4><select id="cEstilo" class="c-campo"><option value="cine">🎬 Intro de cine (negro, parpadeos, bass) ★</option><option value="normal">Normal (color, destellos)</option></select><h4>3 · Textos (letra, color, tamaño, separación)</h4><div id="cTextos"></div>
-<h4>4 · Calidad</h4><select id="cCal" class="c-campo"><option value="2,60" selected>4K · 60 fps</option><option value="1,30">1080p · 30 fps (más rápido)</option></select>
-<canvas id="cLienzo" width="540" height="960"></canvas><p class="vacio" id="cAviso"></p>
+<div id="cAjustes"></div><h4>2 · Tomas (cada video: desde qué segundo y qué tan cerca; picas una para verla)</h4><div class="c-tomas" id="cTomas"><p class="vacio">Sube tu material y pica “Armar solo”.</p></div></div>
+<div class="c-vista"><h4>Estilo</h4><select id="cEstilo" class="c-campo"><option value="cine">🎬 Intro de cine (negro, parpadeos, bass) ★</option><option value="normal">Normal (color, destellos)</option></select>
+<canvas id="cLienzo" width="540" height="960"></canvas><input type="range" id="cBarra" min="0" max="10" step="0.01" value="0" style="width:100%;max-width:300px">
+<select id="cCal" class="c-campo"><option value="2,60" selected>Descargar en 4K · 60 fps</option><option value="1,30">Descargar en 1080p · 30 fps (más rápido)</option></select><p class="vacio" id="cAviso"></p>
 <div class="c-acc"><button type="button" id="cVer">▶ Vista previa</button><button type="button" class="pri" id="cCrear">Crear MP4 🎬</button></div></div></div></div>`;
 document.body.append(cModal);
 const cv = $('cLienzo').getContext('2d');
@@ -228,16 +229,18 @@ function cPintar() {
     d.innerHTML = `<div class="ft"></div><div><b></b><div class="ed"></div></div><div class="bt"><button type="button" data-a="sube">↑</button><button type="button" data-a="baja">↓</button><button type="button" data-a="quita">✕</button></div>`;
     const ft = d.querySelector('.ft'); if (!m) ft.textContent = p.cierre ? '🏁' : p.negro ? '⬛' : '✨'; else if (m.mini) ft.style.backgroundImage = `url("${m.mini}")`; else ft.textContent = '🎬';
     d.querySelector('b').textContent = !m ? (p.cierre ? 'Cierre' : p.negro ? 'Silencio en negro' : 'Golpe de luz') : (p.hoja ? 'Hojeado · ' : '') + (m.tipo === 'video' ? 'Corte de video' : 'Foto') + ' · ' + m.nombre.slice(0, 28);
-    const ed = d.querySelector('.ed'), campo = (txt, k, paso, conv = Number) => { const l = document.createElement('label'); l.textContent = txt + ' '; const inp = document.createElement('input'); inp.type = 'number'; inp.step = paso; inp.value = p[k]; inp.onchange = () => { p[k] = conv(inp.value); C.audio = null; cAviso(`Dura ${cTotal().toFixed(1)} s`); }; l.append(inp); ed.append(l); };
+    const ed = d.querySelector('.ed'), campo = (txt, k, paso, conv = Number) => { const l = document.createElement('label'); l.textContent = txt + ' '; const inp = document.createElement('input'); inp.type = 'number'; inp.step = paso; inp.value = p[k]; inp.onchange = () => { p[k] = conv(inp.value); C.audio = null; cAviso(`Dura ${cTotal().toFixed(1)} s`); let a = 0; for (let j = 0; j < i; j++) a += C.plan[j].dur; cIr(a + p.dur * 0.5); }; l.append(inp); ed.append(l); };
     campo('seg', 'dur', 0.25);
-    if (m && m.tipo === 'video') { campo('desde', 'ini', 0.1); campo('cerca', 'zoom', 0.05); }
+    if (m && m.tipo === 'video') campo('desde', 'ini', 0.1);
+    if (m && !p.hoja) { if (p.zoom == null) p.zoom = 1; if (p.fy == null) p.fy = 0.45; campo('cerca', 'zoom', 0.05); campo('↕', 'fy', 0.05); }
     if (m && !p.hoja && C.estilo !== 'cine') { const s = document.createElement('select'); for (const [k, v] of Object.entries(CTRANS)) s.add(new Option(v, k, false, p.entra === k)); s.onchange = () => p.entra = s.value; ed.append(s); }
     d.onclick = e => { const a = e.target.dataset.a; let ini = 0; for (let j = 0; j < i; j++) ini += C.plan[j].dur;
-      if (a === 'quita') C.plan.splice(i, 1); else if (a === 'sube' && i) C.plan.splice(i - 1, 0, ...C.plan.splice(i, 1)); else if (a === 'baja') C.plan.splice(i + 1, 0, ...C.plan.splice(i, 1)); else { cVista(ini + p.dur * 0.5); return; }
+      if (a === 'quita') C.plan.splice(i, 1); else if (a === 'sube' && i) C.plan.splice(i - 1, 0, ...C.plan.splice(i, 1)); else if (a === 'baja') C.plan.splice(i + 1, 0, ...C.plan.splice(i, 1)); else { cIr(ini + p.dur * 0.5); return; }
       C.audio = null; cPintar(); };
     L.append(d);
   });
-  if (C.plan.length) { cAviso(`${C.plan.length} tomas · ${cTotal().toFixed(1)} s`); cPreparar().then(() => cVista(1)); }
+  $('cBarra').max = cTotal().toFixed(2);
+  if (C.plan.length) { cAviso(`${C.plan.length} tomas · ${cTotal().toFixed(1)} s`); cPreparar().then(() => cIr(Math.min(cQuieto, cTotal() - 0.05))); }
 }
 async function cVer() {
   if (C.tocando) return cParar();
@@ -246,7 +249,7 @@ async function cVer() {
   C.ac = new (window.AudioContext || window.webkitAudioContext)(); C.fuente = C.ac.createBufferSource(); C.fuente.buffer = buf; C.fuente.connect(C.ac.destination);
   const t0 = C.ac.currentTime + 0.05; C.fuente.start(t0); C.tocando = true; $('cVer').textContent = '■ Parar';
   const ant = C.esc; cCalidad(1, C.fps);
-  const paso = () => { const t = C.ac.currentTime - t0; if (t >= T) { cCalidad(ant, C.fps); return cParar(); } cMomento(Math.max(0, t), false); cVista(Math.max(0, t)); C.raf = requestAnimationFrame(paso); };
+  const paso = () => { const t = C.ac.currentTime - t0; if (t >= T) { cCalidad(ant, C.fps); return cParar(); } cMomento(Math.max(0, t), false); cVista(Math.max(0, t)); $('cBarra').value = t; C.raf = requestAnimationFrame(paso); };
   paso();
 }
 function cParar() { cancelAnimationFrame(C.raf); C.tocando = false; $('cVer').textContent = '▶ Vista previa'; try { C.fuente && C.fuente.stop(); C.ac && C.ac.close(); } catch (e) {} if (C.esc !== +$('cCal').value.split(',')[0]) cCalidad(+$('cCal').value.split(',')[0], C.fps); }
@@ -268,6 +271,7 @@ $('cSubirB').onclick = () => $('cArchivos').click();
 $('cArchivos').onchange = e => { cSubir([...e.target.files]); e.target.value = ''; };
 const cEsCine = () => $('cEstilo').value === 'cine' && window.mArmar;
 function cArmarSegun(fotos, pedazos) {
+  C.ultFotos = fotos; C.ultPed = pedazos;
   if (cEsCine()) {
     const fs = fotos || C.material.filter(m => m.tipo === 'foto');
     const ps = pedazos || C.material.filter(m => m.tipo === 'video').flatMap(m => [0.25, 0.5, 0.75].map(f => ({ m, ini: +(m.vid.duration * f).toFixed(2) })));
@@ -279,12 +283,65 @@ $('cArmarB').onclick = () => cArmarSegun();
 $('cEstilo').onchange = () => { if (C.plan.length) cArmarSegun(); };
 $('cCarpetaB').onclick = () => $('cCarpeta').click();
 $('cCarpeta').onchange = e => { cSubir([...e.target.files].filter(f => /^(image|video)\//.test(f.type) || /\.(mov|mp4|m4v|jpe?g|png|webp)$/i.test(f.name)).sort((a, b) => a.name.localeCompare(b.name))); e.target.value = ''; };
+// ---------- vista en un segundo exacto (barra de abajo) ----------
+let cQuieto = 1;
+async function cIr(t) { if (C.tocando) cParar(); cQuieto = Math.max(0, t); $('cBarra').value = cQuieto; await cPreparar(); await cMomento(cQuieto, true); cVista(cQuieto); }
+$('cBarra').oninput = e => cIr(+e.target.value);
+// ---------- canción propia (en lugar del beat) ----------
+function cRecorta(buf, desde, T) {
+  const sr = buf.sampleRate, n = Math.ceil(T * sr), o = new AudioBuffer({ numberOfChannels: 2, length: n, sampleRate: sr }), d0 = Math.floor(desde * sr), vol = (window.ciObj ? ciObj().volumen : 1);
+  for (let ch = 0; ch < 2; ch++) { const src = buf.getChannelData(Math.min(ch, buf.numberOfChannels - 1)), dst = o.getChannelData(ch);
+    for (let i = 0; i < n; i++) { const j = d0 + i; dst[i] = j < src.length ? src[j] * vol * Math.min(1, i / (0.03 * sr)) : 0; } }
+  return o;
+}
+// ---------- ajustes: todo lo del estilo se puede cambiar ----------
+function cAjustes() {
+  const A = $('cAjustes'); A.innerHTML = ''; if (!window.Letras || !window.ciObj) return;
+  const { ajCampo: F, ajGrupo: G } = Letras, ci = ciObj();
+  let esp = 0; const ver = () => { ciGuarda(); C.audio = null; clearTimeout(esp); esp = setTimeout(() => cIr(cQuieto), 120); };   // espera a que sueltes para no trabarse
+  const rearma = () => { ciGuarda(); if (C.plan.length) cArmarSegun(C.ultFotos, C.ultPed); };
+  const pct = v => Math.round(v * 100) + '%';
+  const g1 = G('🎨 Color y efectos', true), c1 = g1.cuerpo;
+  c1.append(F(ci, 'tono', 'Tono', { tipo: 'select', op: [['crema', 'Blanco y negro crema'], ['neutro', 'Blanco y negro puro'], ['color', 'Color natural']] }, ver),
+    F(ci, 'rojo', 'Dejar el rojo a color', { tipo: 'check' }, ver),
+    F(ci, 'contraste', 'Contraste', { tipo: 'rango', min: 0.8, max: 1.9, paso: 0.02, fmt: pct }, ver), F(ci, 'brillo', 'Brillo', { tipo: 'rango', min: 0.6, max: 1.6, paso: 0.02, fmt: pct }, ver),
+    F(ci, 'parpadeo', 'Parpadeos', { tipo: 'rango', min: 0, max: 1.5, paso: 0.05, fmt: pct }, ver), F(ci, 'grano', 'Grano de película', { tipo: 'rango', min: 0, max: 0.35, paso: 0.01, fmt: v => Math.round(v / 0.35 * 100) + '%' }, ver),
+    F(ci, 'vineta', 'Orillas oscuras', { tipo: 'rango', min: 0, max: 0.95, paso: 0.01, fmt: pct }, ver), F(ci, 'rayas', 'Rayitas de película', { tipo: 'check' }, ver),
+    F(ci, 'fondo', 'Color de fondo', { tipo: 'color' }, ver), F(ci, 'barra', 'Color de la rayita', { tipo: 'color' }, ver));
+  const g2 = G('⏱ Ritmo y orden'), c2 = g2.cuerpo;
+  c2.append(F(ci, 'bpm', 'Velocidad (bpm)', { tipo: 'rango', min: 70, max: 140, paso: 1 }, (k, v) => { const ant = C.bpm || 92; C.plan.forEach(p => { if (!p.luz && !p.fin) p.dur *= ant / v; }); C.bpm = v; ciGuarda(); C.audio = null; cPintar(); }),
+    F(ci, 'porBloque', 'Fotos entre cada video', { tipo: 'rango', min: 1, max: 8, paso: 1 }, rearma),
+    F(ci, 'durFoto', 'Cuánto dura cada foto', { tipo: 'select', op: [[0.5, 'Medio tiempo (rápido)'], [1, '1 tiempo'], [2, '2 tiempos (lento)']] }, (k, v) => { ci.durFoto = +v; rearma(); }),
+    F(ci, 'durVideo', 'Cuánto dura cada video', { tipo: 'select', op: [[1, '1 tiempo'], [1.5, '1½ tiempos'], [2, '2 tiempos'], [3, '3 tiempos']] }, (k, v) => { ci.durVideo = +v; rearma(); }),
+    F(ci, 'hojeado', 'Fotos del hojeado (inicio)', { tipo: 'rango', min: 0, max: 30, paso: 1 }, rearma));
+  const g3 = G('🎵 Música'), c3 = g3.cuerpo;
+  c3.append(F(ci, 'volumen', 'Volumen', { tipo: 'rango', min: 0, max: 1.5, paso: 0.05, fmt: pct }, ver));
+  const mu = document.createElement('div'); mu.className = 'aj-ancho c-acc'; mu.innerHTML = `<button type="button" id="cMusB">🎵 Usar mi canción</button><button type="button" id="cMusQ">Usar el beat</button><label style="font-size:.8rem;color:var(--text-muted)">desde seg <input type="number" id="cMusD" min="0" step="0.5" value="${C.musicaDesde || 0}" style="width:60px"></label><input type="file" id="cMusA" accept="audio/*,.mp3,.m4a,.wav" hidden><span id="cMusN" style="font-size:.8rem;color:var(--text-muted)">${C.musicaNom ? '🎵 ' + C.musicaNom : 'Beat propio del estilo'}</span>`;
+  c3.append(mu);
+  const g4 = G('🏁 Final y logos'), c4 = g4.cuerpo;
+  c4.append(F(ci, 'fotosFondo', 'Fotos rápidas detrás del logo', { tipo: 'check' }, ver), F(ci, 'fwLogo', 'Logo FITWEARMX', { tipo: 'check' }, ver), F(ci, 'boton', 'Cuadrito del botón', { tipo: 'check' }, ver),
+    F(ci, 'marcaTam', 'Tamaño del logo de marca', { tipo: 'rango', min: 300, max: 1000, paso: 10 }, ver));
+  const lo = document.createElement('div'); lo.className = 'aj-ancho c-acc'; lo.innerHTML = `<button type="button" id="cLogoB">Cambiar logo de marca</button><button type="button" id="cLogoQ">Sin logo de marca</button><input type="file" id="cLogoA" accept="image/*" hidden>`; c4.append(lo);
+  const g5 = G('🔤 Textos (letra, color, tamaño, separación)'); g5.cuerpo.id = 'cTextos';
+  const re = document.createElement('div'); re.className = 'c-acc'; re.innerHTML = '<button type="button" id="cAjReset">Volver los ajustes a como venían</button>';
+  A.append(g1, g2, g3, g4, g5, re);
+  $('cMusB').onclick = () => $('cMusA').click();
+  $('cMusA').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const ac = new (window.AudioContext || window.webkitAudioContext)(); C.musica = await ac.decodeAudioData(await f.arrayBuffer()); ac.close(); C.musicaNom = f.name; C.audio = null; $('cMusN').textContent = '🎵 ' + f.name; } catch (er) { cAviso('No pude abrir esa canción.'); } };
+  $('cMusQ').onclick = () => { C.musica = null; C.musicaNom = ''; C.audio = null; $('cMusN').textContent = 'Beat propio del estilo'; };
+  $('cMusD').onchange = e => { C.musicaDesde = Math.max(0, +e.target.value || 0); C.audio = null; };
+  $('cLogoB').onclick = () => $('cLogoA').click();
+  $('cLogoA').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const k = 'subido:' + f.name; C.imgs[k] = await cImg(URL.createObjectURL(f)); C.marca = k; cGuardarMat(new File([f], '__marca__' + f.name, { type: f.type })); cIrFinal(); };
+  $('cLogoQ').onclick = () => { C.marcaAntes = C.marca; C.marca = 'sin-logo'; C.imgs['sin-logo'] = null; cIrFinal(); };
+  $('cAjReset').onclick = () => { if (!confirm('¿Regresar color, efectos, ritmo y final a como venían?')) return; ciPon({}); cAjustes(); ver(); };
+  cTextos();
+}
+function cIrFinal() { let a = 0; for (const p of C.plan) { if (p.cierre) break; a += p.dur; } cIr(a + 3.2); }
 function cTextos() {
-  const T = $('cTextos'); T.innerHTML = ''; if (!window.Letras) return;
+  const T = $('cTextos'); if (!T) return; T.innerHTML = ''; if (!window.Letras) return;
   const ver = () => { if (!C.plan.length || C.tocando) return; let a = 0; for (const p of C.plan) { if (p.cierre) break; a += p.dur; } cPreparar().then(() => cVista(a + 3)); };
   [['c1', 'Final · título'], ['c2', 'Final · frase'], ['c3', 'Final · botón'], ['sub', 'Inicio (estilo normal)']].forEach(([k, n]) => T.append(Letras.letraEditor(CL[k], ver, n)));
 }
-cTextos();
+setTimeout(cAjustes, 0);
 $('cCal').onchange = e => { const [s, f] = e.target.value.split(',').map(Number); cCalidad(s, f); };
 $('cVer').onclick = cVer; $('cCrear').onclick = cCrear;
 document.querySelectorAll('[data-corto]').forEach(b => b.onclick = e => { e.preventDefault(); cModal.hidden = false; cPintar(); });
@@ -382,15 +439,16 @@ async function cRecuperarMat() {
   try {
     const d = await cDB(), lista = await new Promise((ok, no) => { const r = d.transaction('archivos').objectStore('archivos').getAll(); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
     lista.sort((a, b) => a.nombre.localeCompare(b.nombre));
-    for (const x of lista) { const v = /^video/.test(x.tipo) || /\.(mov|mp4|m4v)$/i.test(x.nombre); try { await cAgregar(URL.createObjectURL(x.blob), x.nombre, v); } catch (e) {} }
+    for (const x of lista.filter(x => x.nombre.startsWith('__marca__'))) { const k = 'subido:' + x.nombre.slice(9); C.imgs[k] = await cImg(URL.createObjectURL(x.blob)); C.marca = k; }
+    for (const x of lista.filter(x => !x.nombre.startsWith('__marca__'))) { const v = /^video/.test(x.tipo) || /\.(mov|mp4|m4v)$/i.test(x.nombre); try { await cAgregar(URL.createObjectURL(x.blob), x.nombre, v); } catch (e) {} }
     if (lista.length) cAviso(`Tu material guardado: ${C.material.filter(m => m.tipo === 'video').length} videos y ${C.material.filter(m => m.tipo === 'foto').length} fotos. Pica “🎞 Elegir pedacitos y fotos”.`);
   } catch (e) { console.warn('no pude recuperar el material', e); }
 }
 async function cBorrarMat() { const d = await cDB(); d.transaction('archivos', 'readwrite').objectStore('archivos').clear(); }
 
 // ---------- plantilla "Intro de cine" ----------
-function cAbrirCine() { cModal.hidden = false; $('cEstilo').value = 'cine'; cPintar(); cRecuperarMat(); }
-document.querySelectorAll('[data-corto]').forEach(b => b.onclick = e => { e.preventDefault(); cModal.hidden = false; cPintar(); cRecuperarMat(); });
+function cAbrirCine() { cModal.hidden = false; if (!$('cAjustes').children.length) cAjustes(); $('cEstilo').value = 'cine'; cPintar(); cRecuperarMat(); }
+document.querySelectorAll('[data-corto]').forEach(b => b.onclick = e => { e.preventDefault(); cModal.hidden = false; if (!$('cAjustes').children.length) cAjustes(); cPintar(); cRecuperarMat(); });
 function tarjetaCine() {
   const d = document.createElement('button'); d.type = 'button'; d.className = 'tarjeta';
   d.innerHTML = '<div class="poster" style="background-image:url(plantilla-cine.jpg)"></div><div class="info"><b>Intro de cine ★</b>'
