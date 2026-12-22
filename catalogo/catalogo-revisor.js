@@ -16,9 +16,12 @@
     .replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(Boolean).map(w=>w.length>3?w.replace(/s$/,''):w).join(' ');
   const publicables=()=>H.productos().filter(p=>p.enTienda!==false&&H.base(p)!=='agotado'&&(p.nombre||'').trim());
 
+  // 21-dic (pedido del dueño): la misma prenda en "Entrega inmediata" (estado disponible = en stock) y sobre pedido
+  // va separada a propósito; solo se compara entrega inmediata con entrega inmediata y sobre pedido con sobre pedido.
+  const grupo=p=>H.base(p)==='disponible'?'stock':'pedido';
   function revisar(){
     const g=new Map();
-    for(const p of publicables()){ const k=H.marca(p)+'|'+modelo(p.nombre); if(!g.has(k)) g.set(k,[]); g.get(k).push(p); }
+    for(const p of publicables()){ const k=H.marca(p)+'|'+grupo(p)+'|'+modelo(p.nombre); if(!g.has(k)) g.set(k,[]); g.get(k).push(p); }
     const out=[];
     for(const ps of g.values()){
       if(ps.length<2) continue;
