@@ -479,6 +479,7 @@ const SECCIONES=[['stock','Stock'],['preventas','Preventas'],['drops','Drops'],[
 const AJ_KEY=CFG.db+'_ajustes';
 let AJ={tc:18,margen:60,red:10};
 try{ Object.assign(AJ,JSON.parse(localStorage.getItem(AJ_KEY)||'{}')); }catch(e){}
+function leerAjustes(){ try{ Object.assign(AJ,JSON.parse(localStorage.getItem(AJ_KEY)||'{}')); }catch(e){} }
 function extras(){ return Array.isArray(AJ.extras)?AJ.extras:(AJ.extras=[]); }
 function base(e){ if(ESTADO_TXT[e]) return e; const x=extras().find(x=>x.id===e); return x?x.como:'disponible'; }
 function B(p){ return base(p&&p.estado); }
@@ -543,6 +544,24 @@ async function leerClientes(){
     const all=await reqP(d.transaction('clientes').objectStore('clientes').getAll()); d.close(); return all;
   }catch(e){ return []; }
 }
+
+/* 23-dic-2026: con varias pestañas del Catálogo abiertas, una con datos viejos publicaba encima de los precios nuevos.
+   Antes de publicar o recalcular se vuelve a leer lo guardado (ajustes y prendas).
+   Prenda nueva sin ganancia propia: toma la de su marca (Dealersport + 5%); las demás usan la de Ajustes. Lo Disponible no se toca. */
+const MARGEN_MARCA={Gymshark:47,DFYNE:55,'Breathe Divinity':55,'Controlled Insanity':55,'Civil Regime':55};
+async function releer(){
+  if(cur&&dirty) await guardar(false);
+  leerAjustes();
+  const falta=p=>!has(p.margen)&&MARGEN_MARCA[p.marca]&&B(p)!=='disponible';
+  if((await getAll('productos')).some(falta)){
+    const t=db.transaction('productos','readwrite'), st=t.objectStore('productos'), r=st.getAll();
+    r.onsuccess=()=>r.result.filter(falta).forEach(p=>{ p.margen=String(MARGEN_MARCA[p.marca]); sellarPrecios(p); p.updatedAt=Date.now(); st.put(p); });
+    await done(t);
+  }
+  productos=await getAll('productos');
+}
+// una sola pestaña publica a la vez; la otra espera su turno
+function turnoPublicar(){ return navigator.locks?new Promise(res=>{ navigator.locks.request('fwmx-publicando',()=>new Promise(soltar=>res(soltar))).catch(()=>res(()=>{})); }):Promise.resolve(()=>{}); }
 
 /* ---------- estado ---------- */
 let productos=[], clientes=[], cur=null, curFotos=[], saved=false, dirty=false, saveTimer=null, curColor=null;
@@ -1133,10 +1152,10 @@ function pintarEaCol(){ const cs=colsCatalogo();
   $('#eaCol').innerHTML=cs.length?'<option value="">— Elige la colección —</option>'+cs.map((c,i)=>'<option value="'+i+'">'+esc(c.col)+' ('+esc(c.marca)+') · '+c.ps.length+' productos'+(c.ps.every(p=>B(p)==='early')?' · ya en Early Access':'')+'</option>').join(''):'<option value="">No tienes colecciones guardadas</option>';
   $('#eaColClave').value=''; $('#eaColFecha').value=''; }
 // borrar un drop completo (catalogo-drops.js)
-window.FWAutoPubH={cfg:CFG,productos:()=>productos,base:B,leerGH:()=>leerGH(),gh:()=>GH,precio:(p,c)=>precioColor(p,c),antes:(p,c)=>precioAntesColor(p,c),marca:p=>marcaOficial(p)}; // para catalogo-autopub.js y catalogo-revisor.js
+window.FWAutoPubH={cfg:CFG,releer:()=>releer(),productos:()=>productos,base:B,leerGH:()=>leerGH(),gh:()=>GH,precio:(p,c)=>precioColor(p,c),antes:(p,c)=>precioAntesColor(p,c),marca:p=>marcaOficial(p)}; // para catalogo-autopub.js y catalogo-revisor.js
 const DROPS_H={productos:()=>productos,marca:marcaOficial,coleccion:coleccionOficial,esc,toast,blobToData:b=>blobToData(b),guardarArchivo:f=>compartirArchivo(f),
   fotosDe:pid=>reqP(db.transaction('fotos').objectStore('fotos').index('productoId').getAll(pid)),delProducto,refrescar:async()=>{ productos=await getAll('productos'); await refreshList(); pintarEaCol(); }};
-function abrirAj(){ pintarGH(); pintarClaves(); pintarEaCol(); if(window.FWDrops) FWDrops.pintar(DROPS_H); $('#ajTc').value=AJ.tc; $('#ajMargen').value=AJ.margen; $('#ajRed').value=String(AJ.red); updateBackupWarn(); $('#aj').hidden=false; }
+function abrirAj(){ leerAjustes(); pintarGH(); pintarClaves(); pintarEaCol(); if(window.FWDrops) FWDrops.pintar(DROPS_H); $('#ajTc').value=AJ.tc; $('#ajMargen').value=AJ.margen; $('#ajRed').value=String(AJ.red); updateBackupWarn(); $('#aj').hidden=false; }
 $('#btnAjustes').addEventListener('click',abrirAj);
 $('#eaCol').addEventListener('change',()=>{ const v=$('#eaCol').value, c=v===''?null:colsCatalogo()[+v]; if(!c){ $('#eaColClave').value=''; $('#eaColFecha').value=''; return; } $('#eaColClave').value=(GH.claves||{})[c.marca]||''; $('#eaColFecha').value=c.ps.map(p=>p.dropFecha).filter(Boolean)[0]||''; });
 $('#eaColBtn').addEventListener('click',async()=>{
@@ -1159,6 +1178,7 @@ $('#aj').addEventListener('click',e=>{ if(e.target.id==='aj') $('#aj').hidden=tr
 $('#ajGuardar').addEventListener('click',async()=>{
   const tc=num($('#ajTc').value), m=num($('#ajMargen').value);
   if(!(tc>0)){ toast('Pon un tipo de cambio válido'); return; }
+  await releer();
   AJ.tc=tc; AJ.margen=m; AJ.red=num($('#ajRed').value)||1; guardarAjustes();
   // recalcula y guarda el precio de todos los productos
   for(const p of productos){ if(sellarPrecios(p)){ try{ await put('productos',p); }catch(e){} } }
@@ -1517,7 +1537,9 @@ $('#btnPublicar').addEventListener('click',async()=>{
   leerGH();
   if(!GH.user||!GH.repo||!GH.token){ estado('Llena tu usuario, el repositorio y tu llave de GitHub.'); return; }
   const btn=$('#btnPublicar'); btn.disabled=true; btn.textContent='Publicando…';
+  const soltar=await turnoPublicar();
   try{
+    await releer();
     estado('Revisando tu tienda en GitHub…');
     const ref=await gh('/git/ref/heads/main');
     const commit=await gh('/git/commits/'+ref.object.sha);
@@ -1584,6 +1606,7 @@ $('#btnPublicar').addEventListener('click',async()=>{
       (e instanceof TypeError||!navigator.onLine)?'No se pudo publicar: se cortó la conexión con GitHub'+(e&&e.message?' ('+e.message+')':'')+'. Revisa tu internet e intenta de nuevo.':
       'No se pudo publicar (falla del Catálogo, no de tu internet: '+((e&&(e.msg||e.message||e.type))||String(e))+(s?' · '+s:'')+'). Mándale foto de este mensaje a Claude.');
   }
+  soltar();
   btn.disabled=false; btn.textContent='Publicar tienda';
 });
 

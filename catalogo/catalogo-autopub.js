@@ -43,6 +43,7 @@
     if(/Publicando/.test(btn.textContent)||btn.disabled){ est('⏳ Publicando…'); return; }
     H.leerGH(); const GH=H.gh();
     if(!GH.user||!GH.repo||!GH.token){ est('⚠️ Falta tu llave de GitHub en Ajustes; no puedo publicar solo.'); return; }
+    if(H.releer) await H.releer(); // otra pestaña o el robot pudo guardar cambios
     const ps=publicables(), h=huella(ps), ult=ultimoCambio();
     if(!vivo||h!==ultimaHuella) await leerVivo();
     ultimaHuella=h;
@@ -57,6 +58,7 @@
     if(ps.length<vivo.n-MAX_MENOS){ est('🛑 No publiqué sola: aquí hay '+ps.length+' productos y en tu tienda '+vivo.n+'. Revisa y, si está bien, pícale “Publicar tienda”.'); return; }
     const rep=window.FWRevisor?window.FWRevisor.revisar():[];
     if(rep.length){ est('🛑 No publiqué sola: el robot revisor encontró '+rep.length+(rep.length===1?' prenda repetida':' prendas repetidas')+'. Pícale “🔎 Revisar repetidos y precios”.'); return; }
+    if((lee().ultima||0)!==(o.ultima||0)||btn.disabled) return; // otra pestaña ya la está publicando
     est('🚀 Publicando sola…'); o.ultima=Date.now(); guarda(o);
     btn.click();
     // al terminar, vuelve a leer la tienda
