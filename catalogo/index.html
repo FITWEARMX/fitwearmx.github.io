@@ -443,6 +443,7 @@ label>input,label>textarea,label>select{margin-top:6px}
 <script src="catalogo-inventario.js"></script>
 <script src="catalogo-codigos.js"></script>
 <script src="catalogo-drops.js"></script>
+<script src="catalogo-mini.js"></script>
 <script>
 (function(){
 'use strict';
@@ -1564,6 +1565,16 @@ $('#btnPublicar').addEventListener('click',async()=>{
         subidasAntes[f.path]=sha; guardarSubidas(); await dormir(1000); } // ~45 fotos por minuto (18-nov: antes 30); si GitHub pide pausa, gh() espera solo
       subidas.push({path:f.path,mode:'100644',type:'blob',sha});
     }
+    // fotos ligeras de lo nuevo (catalogo-mini.js); si algo falla se dejan para la siguiente y se publica igual
+    if(window.FWMini) try{
+      const lm=FWMini.faltan(fotos,new Set(subidas.map(x=>x.path)),remoto); let k=0;
+      for(const f of lm){ k++; estado('Fotos ligeras… '+k+' de '+lm.length);
+        let sha=subidasAntes[f.path];
+        if(!sha){ const bytes=await FWMini.hacer(f.blob,f.ancho).catch(()=>null); if(!bytes) continue;
+          sha=(await gh('/git/blobs',{method:'POST',body:{content:b64(bytes),encoding:'base64'}})).sha;
+          subidasAntes[f.path]=sha; guardarSubidas(); await dormir(1000); }
+        subidas.push({path:f.path,mode:'100644',type:'blob',sha}); }
+    }catch(err){ console.warn('fotos ligeras',err); }
     estado('Guardando tus datos…');
     const datosSha=(await gh('/git/blobs',{method:'POST',body:{content:JSON.stringify(datos),encoding:'utf-8'}})).sha;
     const feedSha=(await gh('/git/blobs',{method:'POST',body:{content:feedFacebook(datos),encoding:'utf-8'}})).sha;
@@ -1581,6 +1592,7 @@ $('#btnPublicar').addEventListener('click',async()=>{
       const usa=new Set(subidas.map(x=>x.path));
       const entradas=subidas.filter(x=>hay.get(x.path)!==x.sha)
         .concat([...hay.keys()].filter(p=>p.startsWith('fotos/')&&!usa.has(p)).map(p=>({path:p,mode:'100644',type:'blob',sha:null}))) // fotos que ya no se usan
+        .concat((window.FWMini?FWMini.sobran([...hay.keys()],usa):[]).map(p=>({path:p,mode:'100644',type:'blob',sha:null}))) // y sus fotos ligeras
         .concat(hay.get('datos.json')!==datosSha?[{path:'datos.json',mode:'100644',type:'blob',sha:datosSha}]:[])
         .concat(hay.get('facebook.csv')!==feedSha?[{path:'facebook.csv',mode:'100644',type:'blob',sha:feedSha}]:[])
         .concat(invSha&&hay.get('productos.json')!==invSha?[{path:'productos.json',mode:'100644',type:'blob',sha:invSha}]:[]);
