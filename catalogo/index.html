@@ -1433,11 +1433,12 @@ async function ponerCodigos(){
 }
 async function armarTienda(remoto){
   const pubs=productos.filter(p=>p.enTienda!==false&&B(p)!=='agotado'&&(p.nombre||'').trim());
+  const sobra=window.FWRevisor&&FWRevisor.repetidos?FWRevisor.repetidos(pubs):new Set(); // 28-dic: el mismo color de la misma prenda no sale dos veces (robot revisor)
   const fotos=await getAll('fotos');
   const lista=[], usadas=[];
   let cupoLigeras=1200; // 27-nov: fotos nuevas/ligeras por publicación en total (~27 min)
   for(const p of pubs){
-    let colores=(p.colores||[]).map(c=>({k:c.k,codigo:c.codigo||'',nombre:c.nombre||'',precio:precioColor(p,c),precioBase:precioColorBase(p,c),precioAntes:precioAntesColor(p,c),tallas:Object.assign({},c.tallas||{}),agotadas:(c.agotadas||[]).slice(),agotado:!!c.agotado,fotos:[]}));
+    let colores=(p.colores||[]).map(c=>({k:c.k,codigo:c.codigo||'',nombre:c.nombre||'',precio:precioColor(p,c),precioBase:precioColorBase(p,c),precioAntes:precioAntesColor(p,c),tallas:Object.assign({},c.tallas||{}),agotadas:(c.agotadas||[]).slice(),agotado:!!c.agotado||sobra.has(p.id+'|'+c.k),fotos:[]}));
     // Color principal (el que se ve en la tienda): el de tu foto de portada; si no hay, el negro; si no, el primero
     const fPort=p.portada&&fotos.find(f=>f.id===p.portada);
     // (si ese color está agotado en la marca, se usa otro que sí haya)
@@ -1698,9 +1699,9 @@ function toast(s){ const el=$('#toast'); el.textContent=s; el.classList.add('on'
 })();
 })();
 </script>
-<script src="catalogo-revisor.js"></script>
+<script src="catalogo-revisor.js?v=28dic"></script>
 <script src="catalogo-vigilante.js"></script>
-<script src="catalogo-autopub.js"></script>
+<script src="catalogo-autopub.js?v=28dic"></script>
 <script>
 if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js').catch(()=>{});});}
 </script>

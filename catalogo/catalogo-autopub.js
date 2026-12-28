@@ -26,7 +26,9 @@
   $('#apOn').addEventListener('change',e=>{ const o=lee(); o.on=e.target.checked; guarda(o); est(o.on?'✅ Este aparato publica solo.':'Apagado: aquí solo publicas con el botón.'); revisar(); });
 
   // lo mismo que sube "Publicar tienda": lo que está en la tienda y no agotado
-  const publicables=()=>H.productos().filter(p=>p.enTienda!==false&&B(p)!=='agotado'&&(p.nombre||'').trim());
+  // (28-dic: sin las repetidas que el robot revisor deja fuera, para que la cuenta cuadre con la tienda)
+  const publicables=()=>{ const ps=H.productos().filter(p=>p.enTienda!==false&&B(p)!=='agotado'&&(p.nombre||'').trim()), R=window.FWRevisor;
+    return R&&R.quedan?R.quedan(ps,R.repetidos(ps)):ps; };
   const huella=ps=>ps.length+'|'+ps.reduce((m,p)=>Math.max(m,p.updatedAt||p.createdAt||0),0);
   const ultimoCambio=()=>(H.productos()||[]).reduce((m,p)=>Math.max(m,p.updatedAt||0),0);
   const hora=t=>new Date(t).toLocaleTimeString('es-MX',{hour:'numeric',minute:'2-digit'});

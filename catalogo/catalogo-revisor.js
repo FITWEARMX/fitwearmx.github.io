@@ -3,7 +3,10 @@
    publicaciones, precios distintos para la misma prenda o Black Friday en una copia y en otra no.
    Si encuentra algo, NO publica y enseña la lista; el dueño decide "Publicar así" o arreglarlo.
    Publicar solo (catalogo-autopub.js) no publica mientras haya pendientes.
-   No cambia datos: solo avisa. */
+   No cambia datos: solo avisa.
+   28-dic (pedido del dueño): el mismo color de la misma prenda ya no sube dos veces. Breathe Divinity saca la prenda en
+   dos páginas ("… Leggings" con todos sus colores y "… Leggings [pink]"): `repetidos()` dice cuáles colores sobran y
+   armarTienda() (index.html) no los manda. En el Catálogo se quedan; nunca se borra nada. Si el precio es distinto, avisa. */
 (function(){
   const H=window.FWAutoPubH; if(!H||H.cfg.demo) return;
   const btn=document.querySelector('#btnPublicar'); if(!btn) return;
@@ -19,13 +22,48 @@
   // 21-dic (pedido del dueño): la misma prenda en "Entrega inmediata" (estado disponible = en stock) y sobre pedido
   // va separada a propósito; solo se compara entrega inmediata con entrega inmediata y sobre pedido con sobre pedido.
   const grupo=p=>H.base(p)==='disponible'?'stock':'pedido';
+  const junto=t=>String(t||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+  const corchete=n=>(/\[([^\]]+)\]\s*$/.exec(String(n||''))||[])[1]||'';
+  const sinCorchete=n=>junto(String(n||'').replace(/\[[^\]]*\]\s*$/,'')); // "Doom Tech™ X [pink]" = "DoomTech X"; aquí "2.0" sí cuenta como otra prenda
+  const colorDe=(p,c)=>junto(c.nombre)||junto(corchete(p.nombre));
+  const vivos=p=>(p.colores||[]).filter(c=>!c.agotado);
+  const porGrupo=(ps,llave)=>{ const g=new Map(); for(const p of ps){ const k=llave(p); if(!g.has(k)) g.set(k,[]); g.get(k).push(p); } return [...g.values()].filter(x=>x.length>1); };
+  const ordenar=ps=>ps.slice().sort((a,b)=>vivos(b).length-vivos(a).length||!!corchete(a.nombre)-!!corchete(b.nombre)||(a.createdAt||0)-(b.createdAt||0));
+
+  // Colores que sobran ("id|k"): misma marca, línea, estado, prenda y color, al mismo precio y con las mismas tallas (o menos).
+  // Entrega inmediata nunca se toca: es tu inventario.
+  function repetidos(ps){
+    const sobra=new Set();
+    for(const g of porGrupo(ps.filter(p=>grupo(p)==='pedido'),p=>[H.marca(p),p.linea||'',p.estado,sinCorchete(p.nombre)].join('|'))){
+      const buenos=new Map();
+      for(const p of ordenar(g)) for(const c of vivos(p)){
+        const n=colorDe(p,c); if(!n) continue;
+        const l=buenos.get(n)||[]; buenos.set(n,l);
+        const ts=Object.keys(c.tallas||{}), x=l.find(y=>y.p!==p&&H.precio(y.p,y.c)===H.precio(p,c));
+        if(!x){ l.push({p,c}); continue; }
+        const tx=Object.keys(x.c.tallas||{});
+        if(ts.every(t=>tx.includes(t))) sobra.add(p.id+'|'+c.k);           // la buena ya trae todas esas tallas
+        else if(tx.every(t=>ts.includes(t))){ sobra.add(x.p.id+'|'+x.c.k); x.p=p; x.c=c; } // esta trae más tallas: se queda esta
+        else l.push({p,c});                                                 // cada una tiene tallas que la otra no: se avisa
+      }
+    }
+    return sobra;
+  }
+  // lo que de verdad va a salir en la tienda (catalogo-autopub.js lo usa para contar)
+  const quedan=(ps,sobra)=>ps.filter(p=>vivos(p).some(c=>!sobra.has(p.id+'|'+c.k)));
+
   function revisar(){
-    const g=new Map();
-    for(const p of publicables()){ const k=H.marca(p)+'|'+grupo(p)+'|'+modelo(p.nombre); if(!g.has(k)) g.set(k,[]); g.get(k).push(p); }
+    const todos=publicables(), sobra=repetidos(todos), ps0=quedan(todos,sobra);
+    const libres=p=>vivos(p).filter(c=>!sobra.has(p.id+'|'+c.k));
+    // hombre y mujer son prendas distintas aunque se llamen igual (28-dic)
+    const base=p=>H.marca(p)+'|'+(p.linea||'')+'|'+grupo(p)+'|';
+    const grupos=porGrupo(ps0,p=>base(p)+modelo(p.nombre)), ya=new Set(grupos.flat());
+    // con [color] en el nombre solo se avisa si se repite un color (precio o tallas distintos)
+    for(const g of porGrupo(ps0.filter(p=>!ya.has(p)),p=>base(p)+sinCorchete(p.nombre))){
+      const cs=g.flatMap(p=>[...new Set(libres(p).map(c=>colorDe(p,c)))].filter(Boolean)); if(new Set(cs).size<cs.length) grupos.push(g); }
     const out=[];
-    for(const ps of g.values()){
-      if(ps.length<2) continue;
-      const info=ps.map(p=>{ const cs=(p.colores||[]).filter(c=>!c.agotado);
+    for(const ps of grupos){
+      const info=ps.map(p=>{ const cs=libres(p);
         const pr=cs.map(c=>H.precio(p,c)).filter(Boolean), bf=cs.some(c=>H.antes(p,c)>0);
         return {p,min:Math.min(...pr),max:Math.max(...pr),bf,cols:cs.map(c=>(c.nombre||'').trim().toLowerCase())}; });
       const vistos={}, rep=new Set(); info.forEach(x=>x.cols.forEach(c=>{ if(c&&vistos[c]&&vistos[c]!==x.p.id) rep.add(c); vistos[c]=x.p.id; }));
@@ -60,7 +98,8 @@
   $('#rvSi').addEventListener('click',()=>{ cerrar(); pasar=true; btn.click(); });
   function abrir(r,conPublicar){
     $('#rvTit').textContent=r.length?'Encontré '+r.length+(r.length===1?' prenda repetida':' prendas repetidas')+' en lo que va a tu tienda:':'✅ Todo en orden: sin prendas repetidas ni precios distintos.';
-    $('#rvLista').innerHTML=r.length?lista(r):'';
+    const n=repetidos(publicables()).size;
+    $('#rvLista').innerHTML=(n?'<p style="margin:0 0 12px;color:#1c7a3f">🧹 '+n+(n===1?' color repetido no se va a subir':' colores repetidos no se van a subir')+' (se quedan en tu Catálogo).</p>':'')+(r.length?lista(r):'');
     $('#rvSi').style.display=conPublicar&&r.length?'':'none';
     $('#rvCerrar').textContent=r.length?'Lo arreglo primero':'Listo';
     ov.style.display='flex';
@@ -80,5 +119,5 @@
   b2.addEventListener('click',()=>abrir(revisar(),false));
   btn.parentNode.insertBefore(b2,btn);
 
-  window.FWRevisor={revisar,abrir:()=>abrir(revisar(),false),auto:false};
+  window.FWRevisor={revisar,repetidos,quedan,abrir:()=>abrir(revisar(),false),auto:false};
 })();
