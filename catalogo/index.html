@@ -499,7 +499,11 @@ function precioCalc(p,sinMin){
 function precioDe(p){ return has(p.precioManual)?num(p.precioManual):precioCalc(p); }
 function precioVenta(p){ return has(p.oferta)&&num(p.oferta)>0?num(p.oferta):precioDe(p); }
 /* Precio de un color: si el color tiene su propio costo en dólares se calcula con él; si no, usa el del producto */
-function precioColorBase(p,c){ return c&&has(c.costoUsd)?precioCalc(Object.assign({},p,{costoUsd:c.costoUsd})):precioDe(p); }
+/* 30-dic (dueño: "Quita las rebajas de Gymshark, pon los precios normales"): en estas marcas lo sobre pedido se vende al precio normal
+   de la marca (antesUsd) aunque ella lo tenga rebajado. Tu costo real (costoUsd) no se toca. Para volver a bajar las rebajas: quita la marca de la lista. */
+const SIN_REBAJA=['Gymshark'];
+function sinRebaja(p,c){ return !!c&&SIN_REBAJA.includes(p.marca)&&B(p)!=='disponible'&&has(c.antesUsd)&&num(c.antesUsd)>(has(c.costoUsd)?num(c.costoUsd):num(p.costoUsd)); }
+function precioColorBase(p,c){ if(sinRebaja(p,c)&&(has(c.costoUsd)||!has(p.precioManual))) return precioCalc(Object.assign({},p,{costoUsd:c.antesUsd}),true); return c&&has(c.costoUsd)?precioCalc(Object.assign({},p,{costoUsd:c.costoUsd})):precioDe(p); }
 function precioColor(p,c){ return has(p.oferta)&&num(p.oferta)>0?num(p.oferta):precioColorBase(p,c); }
 /* Precio de antes de la rebaja de la marca (lo guarda la extensión); 0 si no hay rebaja */
 function precioAntesColor(p,c){ const v=c&&has(c.antesUsd)?precioCalc(Object.assign({},p,{costoUsd:c.antesUsd}),true):0; return v>precioColor(p,c)?v:0; }
@@ -841,7 +845,7 @@ function renderPrecio(){
   const cb=precioColorBase(cur,col), cv=precioColor(cur,col);
   const pa=precioAntesColor(cur,col);
   $('#pColorCalc').textContent=(has(col.costoUsd)?('$'+num(col.costoUsd)+' × '+num(AJ.tc)+' × '+(1+m/100).toFixed(2)+' = '+money(cb)+(cv<cb?' · con oferta: '+money(cv):'')):(cv?'Usa el precio de arriba: '+money(cv):''))+
-    (pa?' · Rebaja de la marca: antes $'+num(col.antesUsd)+' USD ('+money(pa)+')':'');
+    (pa?' · Rebaja de la marca: antes $'+num(col.antesUsd)+' USD ('+money(pa)+')':sinRebaja(cur,col)?' · Se vende a precio normal ($'+num(col.antesUsd)+' USD)':'');
 }
 $('#pColorUsd').addEventListener('input',e=>{ const col=cur.colores.find(c=>c.k===curColor)||cur.colores[0]; col.costoUsd=e.target.value.trim(); renderPrecio(); cambio(); });
 $('#pColores').addEventListener('click',e=>{ const b=e.target.closest('[data-pcolor]'); if(!b) return; curColor=b.dataset.pcolor; renderColores(); renderFotos(); renderTallas(); });
